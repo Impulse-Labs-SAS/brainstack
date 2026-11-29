@@ -61,6 +61,16 @@ export interface PersonRef {
   displayName: string | null;
 }
 
+/** What became of the mentions one write added, as its writer's assistant hears it. */
+export interface MentionReport {
+  path: string;
+  ownerId: string;
+  /** Told the next time they use their assistant. */
+  reached: Array<{ username: string; name: string | null }>;
+  /** Nobody by that username can read the note: nobody was told. */
+  notReached: string[];
+}
+
 /** What an assistant should pass on with its answer, if anything. */
 export interface MentionNotices {
   mentions: Mention[];
@@ -199,13 +209,18 @@ export class MentionService {
    * Keep the mentions a write added, for each person who exists, may read the
    * note and is not who wrote it. Called after the write has landed; logs and
    * swallows its own failures, since the note is saved either way.
+   *
+   * Returns what became of each mention, for the writer's assistant to confirm
+   * (`mcp/notices.ts`), or null when the write added none or recording failed.
+   * A username nobody has and one whose owner cannot read the note are reported
+   * alike, so a write cannot be used to find out which usernames exist.
    */
-  async recordWrite(write: NoteWrite, authorId: string | null): Promise<number> {
+  async recordWrite(write: NoteWrite, authorId: string | null): Promise<MentionReport | null> {
     try {
       const added = addedHandleMentions(write.before, write.after).slice(0, MAX_MENTIONS_PER_WRITE);
-      if (added.length === 0) return 0;
+      if (added.length === 0) return null;
       const found = await this.opts.db
-        .select({ id: users.id, username: users.username })
+        .select({ id: users.id, username: users.username, displayName: users.displayName })
         .from(users)
         .where(
           inArray(
@@ -213,18 +228,28 @@ export class MentionService {
             added.map((m) => m.username),
           ),
         );
-      const idOf = new Map(found.map((u) => [u.username!, u.id]));
+      const byName = new Map(found.map((u) => [u.username!, u]));
       // Without a known author — a command, a test — the note's owner wrote it.
       const author = authorId ?? write.ownerId;
       const at = this.now();
       const rows = [];
+      const report: MentionReport = {
+        path: write.path,
+        ownerId: write.ownerId,
+        reached: [],
+        notReached: [],
+      };
       for (const m of added) {
-        const userId = idOf.get(m.username);
-        if (!userId || userId === author) continue;
-        if (!(await this.opts.canRead(userId, write.ownerId, write.path))) continue;
+        const user = byName.get(m.username);
+        if (user?.id === author) continue;
+        if (!user || !(await this.opts.canRead(user.id, write.ownerId, write.path))) {
+          report.notReached.push(m.username);
+          continue;
+        }
+        report.reached.push({ username: m.username, name: user.displayName });
         rows.push({
           id: nanoid(),
-          userId,
+          userId: user.id,
           authorId: author,
           ownerId: write.ownerId,
           path: write.path,
@@ -233,10 +258,10 @@ export class MentionService {
         });
       }
       if (rows.length > 0) await this.opts.db.insert(userMentions).values(rows);
-      return rows.length;
+      return report.reached.length + report.notReached.length > 0 ? report : null;
     } catch (err) {
       this.opts.logger.error({ err }, 'recording @mentions failed');
-      return 0;
+      return null;
     }
   }
 

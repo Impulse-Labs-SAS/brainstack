@@ -39,6 +39,8 @@ export interface SharedRoot {
   ownerId: string;
   ownerDisplayName: string | null;
   ownerEmail: string;
+  /** What to write after an @ to mention the owner in a note. */
+  ownerUsername: string | null;
   permission: SharePermission;
   grantedAt: number;
 }
@@ -49,6 +51,8 @@ export interface ShareMember {
   userId: string;
   email: string;
   displayName: string | null;
+  /** What to write after an @ to mention them in a note. */
+  username: string | null;
   permission: SharePermission;
   grantedAt: number;
 }
@@ -170,6 +174,7 @@ export class SharingService {
         ownerId: folderShares.ownerId,
         displayName: users.displayName,
         email: users.email,
+        username: users.username,
         permission: folderShares.permission,
         grantedAt: folderShares.grantedAt,
       })
@@ -183,6 +188,7 @@ export class SharingService {
       ownerId: r.ownerId,
       ownerDisplayName: r.displayName,
       ownerEmail: r.email,
+      ownerUsername: r.username,
       permission: r.permission,
       grantedAt: Number(r.grantedAt),
     }));
@@ -197,6 +203,7 @@ export class SharingService {
         userId: folderShares.sharedWithUserId,
         email: users.email,
         displayName: users.displayName,
+        username: users.username,
         permission: folderShares.permission,
         grantedAt: folderShares.grantedAt,
       })
@@ -211,6 +218,7 @@ export class SharingService {
       userId: r.userId,
       email: r.email,
       displayName: r.displayName,
+      username: r.username,
       permission: r.permission,
       grantedAt: Number(r.grantedAt),
     }));

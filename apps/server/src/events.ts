@@ -17,6 +17,7 @@ import type { Logger } from 'pino';
 
 import type { AuthBindings, Principal } from './http/middleware/auth.js';
 import type { EmitEvent, EventInput } from './services/events.js';
+import type { MentionReport } from './services/MentionService.js';
 
 /** Through what an event was caused. */
 export type EventVia = 'web' | 'api' | 'mcp' | 'plugin' | 'system';
@@ -38,13 +39,15 @@ export type EventListener = (event: BrainStackEvent) => void | Promise<void>;
 
 interface RequestFacts {
   c: Context<AuthBindings>;
+  /** What became of the mentions this request's writes added. */
+  mentionReports: MentionReport[];
 }
 
 const scope = new AsyncLocalStorage<RequestFacts>();
 
 /** Runs the rest of the request where events can see who is calling. */
 export const requestScope: MiddlewareHandler<AuthBindings> = (c, next) =>
-  scope.run({ c }, () => next());
+  scope.run({ c, mentionReports: [] }, () => next());
 
 /** What a request says about its caller, read when the event happens. */
 function callerOf(facts: RequestFacts | undefined): { actorId: string | null; via: EventVia } {
@@ -67,6 +70,18 @@ function callerOf(facts: RequestFacts | undefined): { actorId: string | null; vi
  */
 export function currentActorId(): string | null {
   return callerOf(scope.getStore()).actorId;
+}
+
+/** Keeps a write's mention report for the request's answer. Outside a request, drops it. */
+export function reportMentions(report: MentionReport): void {
+  scope.getStore()?.mentionReports.push(report);
+}
+
+/** The mention reports this request gathered so far, emptying the list. */
+export function takeMentionReports(): MentionReport[] {
+  const facts = scope.getStore();
+  if (!facts) return [];
+  return facts.mentionReports.splice(0);
 }
 
 /**

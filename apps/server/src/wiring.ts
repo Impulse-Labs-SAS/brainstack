@@ -21,7 +21,7 @@ import { SearchService } from './services/SearchService.js';
 import { SharingService } from './services/SharingService.js';
 import { TotpService } from './services/TotpService.js';
 import type { EmitEvent } from './services/events.js';
-import { currentActorId } from './events.js';
+import { currentActorId, reportMentions } from './events.js';
 
 export interface Services {
   db: PgDb;
@@ -94,7 +94,8 @@ export function buildServices(opts: BuildServicesOptions): Services {
     // Whoever the request is from wrote the mention: in a shared folder that
     // is not the owner.
     onNoteWritten: async (write) => {
-      await mentions.recordWrite(write, currentActorId());
+      const report = await mentions.recordWrite(write, currentActorId());
+      if (report) reportMentions(report);
     },
     ...emit,
   });

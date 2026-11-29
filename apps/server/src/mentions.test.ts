@@ -270,6 +270,60 @@ describe('mentions', () => {
     expect(pablo).toBeTruthy();
   });
 
+  it('tell the writer\'s assistant who will hear about them and which names reached nobody', async () => {
+    const { ana, pablo, eve } = await setup();
+    const created = await mcpCall(ana.key, 'create_note', {
+      path: 'orbit/plan.md',
+      content: '@pablo @eve @ana @nobody mirá',
+    });
+    const report = created.texts.find((t) => t.startsWith('BrainStack: the @mentions'))!;
+    expect(report).toBeDefined();
+    // Eve exists but cannot read the note; nobody does not exist: they read alike.
+    expect(JSON.parse(report.split('\n')[1]!)).toEqual([
+      {
+        path: 'orbit/plan.md',
+        reached: [{ username: 'pablo', name: null }],
+        notReached: ['eve', 'nobody'],
+      },
+    ]);
+
+    // Only what the call added: an edit that mentions nobody new reports nothing.
+    const edited = await mcpCall(ana.key, 'edit_note', {
+      path: 'orbit/plan.md',
+      edits: [{ op: 'append', text: 'más texto' }],
+    });
+    expect(edited.texts.some((t) => t.startsWith('BrainStack: the @mentions'))).toBe(false);
+
+    // In someone else's vault, the report names its owner.
+    const fromPablo = await mcpCall(pablo.key, 'edit_note', {
+      path: 'orbit/plan.md',
+      ownerId: ana.id,
+      edits: [{ op: 'append', text: '@ana listo' }],
+    });
+    const second = fromPablo.texts.find((t) => t.startsWith('BrainStack: the @mentions'))!;
+    expect(JSON.parse(second.split('\n')[1]!)).toEqual([
+      {
+        path: 'orbit/plan.md',
+        ownerId: ana.id,
+        reached: [{ username: 'ana', name: null }],
+        notReached: [],
+      },
+    ]);
+    expect(eve).toBeTruthy();
+  });
+
+  it('can be addressed right: share listings carry each person\'s username', async () => {
+    const { ana, pablo } = await setup();
+    const mine = JSON.parse((await mcpCall(ana.key, 'list_shares', {})).texts[0]!) as Array<{
+      username: string;
+    }>;
+    expect(mine).toEqual([expect.objectContaining({ userId: pablo.id, username: 'pablo' })]);
+    const theirs = JSON.parse(
+      (await mcpCall(pablo.key, 'list_shared_with_me', {})).texts[0]!,
+    ) as Array<{ ownerUsername: string }>;
+    expect(theirs).toEqual([expect.objectContaining({ ownerId: ana.id, ownerUsername: 'ana' })]);
+  });
+
   it('name whoever wrote them in a shared folder, not its owner', async () => {
     const { ana, pablo } = await setup();
     await mcpCall(pablo.key, 'create_note', {
