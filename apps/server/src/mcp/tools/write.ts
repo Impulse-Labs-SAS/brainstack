@@ -42,7 +42,7 @@ export function registerWriteTools(
     'create_note',
     {
       title: 'Create a note',
-      description: `Create a new note at the given path. Fails if a note already exists, or if its body is longer than ${NOTE_MAX_CHARS} characters (TOO_LONG): split a longer one into several notes. Returns the final path plus \`affectedMocs\`: the existing \`_<Folder>.md\` index note for the parent folder, if any, which you should consider updating to link the new note.`,
+      description: `Create a new note at the given path. Fails if a note already exists, or if its body is longer than ${NOTE_MAX_CHARS} characters (TOO_LONG): split a longer one into several notes. Every new note stays reachable: when no other note links to it, BrainStack lists it in the nearest \`_<Folder>.md\` index above it (under \`## Notas\`) and says so in \`linkedFrom\`; \`unreached\` means no index could take it — tell the user and propose one. Returns the final path, \`affectedMocs\` (the existing index notes above it) and its checksum.`,
       inputSchema: {
         path: field().min(1),
         content: noteContent(),
@@ -53,7 +53,7 @@ export function registerWriteTools(
     async ({ path, content, frontmatter, ownerId }) => {
       try {
         await assertWrite(path, ownerId);
-        const { done, failed } = await writeOne({
+        const { done, failed, reach } = await writeOne({
           action: 'create',
           owner: ownerOf(ownerId),
           path,
@@ -65,6 +65,7 @@ export function registerWriteTools(
           path: done.path,
           affectedMocs: done.affectedMocs ?? [],
           checksum: done.checksum,
+          ...reach,
         });
       } catch (err) {
         return toMcpError(err);
@@ -191,7 +192,7 @@ export function registerWriteTools(
     .max(MAX_CHANGES);
   type ChangeInput = z.infer<typeof CHANGES>[number];
 
-  const APPLY_DESCRIPTION = `Apply a plan of changes in one call — use it whenever a plan has more than one step: reorganising (create folders, move or rename notes and folders), creating notes and linking them from their index, adjusting the notes that mention them, removing one. Each change has an \`action\`: \`create\` (path, content, frontmatter?), \`edit\` (path, edits — the same edits as edit_note, expectedChecksum?), \`replace\` (path, content, expectedChecksum? — a full rewrite), \`delete\` (path, recursive?), \`create_folder\` (path) or \`move\` (from, to — a note, attachment or folder, inside one vault). Each takes an optional \`ownerId\` for a folder shared with the user. Changes run in order and each sees what the ones before it left: after moving \`a/\` to \`b/\`, edit \`b/...\`. Moving a folder rewrites every wikilink to what it held and renames its index note with it (\`a/_a.md\` becomes \`b/_b.md\`). Everything is checked before anything is written: paths, permission, that what you change or move exists, that every destination is free, every edit's anchor, every checksum. If any check fails nothing is written and \`results\` says which change failed and why. If one still fails while writing (someone saved that note a moment ago) the ones before it stay, the rest are \`skipped\`, and \`saved\` is false. A note may be written (create, edit, replace, delete) by one change only; moving it does not count. The answer carries the state the plan left, so there is no need to read again: each note's final \`path\` and \`checksum\`, each move's \`moved\` notes and \`linksRewritten\`, \`touched\` (notes a move rewrote that no change named, with their new checksum) and a one-line \`summary\`. At most ${MAX_CHANGES} changes. No note's body may grow past ${NOTE_MAX_CHARS} characters (TOO_LONG): a longer note is split into several, linked from a short summary note — which is itself one apply_changes. Moving notes into another person's vault is not a change: that is move_to_owner. Needs the user's approval like any other write: put the whole plan to them once.`;
+  const APPLY_DESCRIPTION = `Apply a plan of changes in one call — use it whenever a plan has more than one step: reorganising (create folders, move or rename notes and folders), creating notes and linking them from their index, adjusting the notes that mention them, removing one. Each change has an \`action\`: \`create\` (path, content, frontmatter?), \`edit\` (path, edits — the same edits as edit_note, expectedChecksum?), \`replace\` (path, content, expectedChecksum? — a full rewrite), \`delete\` (path, recursive?), \`create_folder\` (path) or \`move\` (from, to — a note, attachment or folder, inside one vault). Each takes an optional \`ownerId\` for a folder shared with the user. Changes run in order and each sees what the ones before it left: after moving \`a/\` to \`b/\`, edit \`b/...\`. Moving a folder rewrites every wikilink to what it held and renames its index note with it (\`a/_a.md\` becomes \`b/_b.md\`). Everything is checked before anything is written: paths, permission, that what you change or move exists, that every destination is free, every edit's anchor, every checksum. If any check fails nothing is written and \`results\` says which change failed and why. If one still fails while writing (someone saved that note a moment ago) the ones before it stay, the rest are \`skipped\`, and \`saved\` is false. A note may be written (create, edit, replace, delete) by one change only; moving it does not count. The answer carries the state the plan left, so there is no need to read again: each note's final \`path\` and \`checksum\`, each move's \`moved\` notes and \`linksRewritten\`, \`touched\` (notes a move rewrote that no change named, with their new checksum) and a one-line \`summary\`. A note the plan creates that no note links to is listed in the nearest \`_<Folder>.md\` index above it, reported in \`linked\`; \`unreached\` lists any no index could take. At most ${MAX_CHANGES} changes. No note's body may grow past ${NOTE_MAX_CHARS} characters (TOO_LONG): a longer note is split into several, linked from a short summary note — which is itself one apply_changes. Moving notes into another person's vault is not a change: that is move_to_owner. Needs the user's approval like any other write: put the whole plan to them once.`;
 
   const runChanges = async (changes: ChangeInput[]) => {
     try {
@@ -490,6 +491,9 @@ export function registerWriteTools(
               content: n.content,
               frontmatter: n.frontmatter,
             })),
+            // The index, written last, links the parts; only the last batch
+            // has every note in place to tell what is still unlinked.
+            { linkUnreached: i + MAX_CHANGES >= plan.notes.length },
           );
           written += report.results.filter((r) => r.status === 'done').length;
           if (!report.saved) {

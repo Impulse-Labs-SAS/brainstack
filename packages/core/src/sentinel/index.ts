@@ -34,6 +34,18 @@ export {
 } from './search.js';
 export { type NameEntry } from './names.js';
 export { placeNote, type PlaceInput, type PlaceResult, type PlacedFolder } from './place.js';
+export {
+  indexEdit,
+  indexLine,
+  indexesAbove,
+  isFolderIndex,
+  planReach,
+  type IndexLinks,
+  type IndexSlot,
+  type ReachLookup,
+  type ReachPlan,
+  type Unreached,
+} from './reach.js';
 export { HOW_TO_SPLIT, NOTE_MAX_CHARS, fitsNoteLimit, noteSize, type NoteSize } from './size.js';
 export {
   MAX_EDITS,

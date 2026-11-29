@@ -320,6 +320,89 @@ describe('apply_changes', () => {
   });
 });
 
+describe('every new note stays reachable', () => {
+  it('create_note lists a note nothing links to in its folder’s index, and says so', async () => {
+    const client = await clientFor(OWNER.id);
+    const { value } = await call(client, 'create_note', {
+      path: 'orbit/aviso.md',
+      content: '# Aviso\n\nMentions are live.\n',
+    });
+    expect(value).toMatchObject({ path: 'orbit/aviso.md', linkedFrom: ['orbit/_orbit.md'] });
+    expect(await body(OWNER.id, 'orbit/_orbit.md')).toBe(
+      '# Orbit\n\n## Notas\n- [[orbit/plan|Plan]]\n- [[orbit/aviso]]\n\n## Refs\n',
+    );
+    const backlinks = await notes.listLinks(OWNER.id, 'orbit/aviso.md');
+    expect(backlinks.map((b) => b.sourcePath)).toEqual(['orbit/_orbit.md']);
+  });
+
+  it('adds nothing when the plan links the new note itself', async () => {
+    const client = await clientFor(OWNER.id);
+    const { value } = await call(client, 'apply_changes', {
+      changes: [
+        { action: 'create', path: 'orbit/lore.md', content: '# Lore\n' },
+        {
+          action: 'edit',
+          path: 'orbit/plan.md',
+          edits: [{ op: 'append', text: 'See [[orbit/lore]].' }],
+        },
+      ],
+    });
+    expect(value).toMatchObject({ saved: true, linked: [], unreached: [] });
+    expect(await body(OWNER.id, 'orbit/_orbit.md')).toBe(MOC);
+  });
+
+  it('links a new subfolder’s index from its parent’s Subcarpetas, and its notes from it', async () => {
+    const client = await clientFor(OWNER.id);
+    const { value } = await call(client, 'apply_changes', {
+      changes: [
+        { action: 'create', path: 'orbit/ideas/_ideas.md', content: '# Ideas\n\n## Notas\n' },
+        { action: 'create', path: 'orbit/ideas/one.md', content: '# One\n' },
+      ],
+    });
+    expect(value).toMatchObject({
+      saved: true,
+      linked: [
+        { index: 'orbit/_orbit.md', notes: ['orbit/ideas/_ideas.md'] },
+        { index: 'orbit/ideas/_ideas.md', notes: ['orbit/ideas/one.md'] },
+      ],
+    });
+    expect(await body(OWNER.id, 'orbit/_orbit.md')).toContain(
+      '## Subcarpetas\n\n- [[orbit/ideas/_ideas]]',
+    );
+    expect(await body(OWNER.id, 'orbit/ideas/_ideas.md')).toContain('- [[orbit/ideas/one]]');
+  });
+
+  it('reports a note no index can take instead of leaving it silently', async () => {
+    const client = await clientFor(OWNER.id);
+    const { value } = await call(client, 'create_note', { path: 'loose/note.md', content: 'x\n' });
+    expect(value).toMatchObject({
+      path: 'loose/note.md',
+      unreached: [{ path: 'loose/note.md' }],
+    });
+  });
+
+  it('does not write an index outside a folder shared with the caller', async () => {
+    await notes.create(OWNER.id, 'orbit/shared/keep.md', 'Keep.\n');
+    await sharing.grant({
+      ownerId: OWNER.id,
+      sharedWithUserId: FRODO.id,
+      folderPath: 'orbit/shared',
+      grantedBy: OWNER.id,
+      permission: 'write',
+    });
+    const client = await clientFor(FRODO.id);
+    const { value } = await call(client, 'create_note', {
+      path: 'orbit/shared/new.md',
+      ownerId: OWNER.id,
+      content: 'New.\n',
+    });
+    expect(value).toMatchObject({
+      unreached: [{ path: 'orbit/shared/new.md', ownerId: OWNER.id }],
+    });
+    expect(await body(OWNER.id, 'orbit/_orbit.md')).toBe(MOC);
+  });
+});
+
 describe('apply_changes reorganising', () => {
   // A folder renamed, its index following it, a subfolder and notes created
   // in it and the index edited — one call, as an assistant tidying up sends it.

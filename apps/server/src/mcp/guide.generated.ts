@@ -306,13 +306,13 @@ Every content folder has an index note named \`_<FolderName>.md\` (underscore so
 
 Always:
 
-1. When you create a note, add a wikilink to it in the parent MOC's \`## Notas\`. The MOC path is in \`affectedMocs[0]\` if one exists; if \`affectedMocs\` is empty, the parent has no MOC yet — either skip (early-vault state) or propose creating one. When you already know the MOC (from \`gather_context\` or \`list_tree\`), send the create and an \`edit\` that appends the link to \`## Notas\` in the same \`apply_changes\` — no need to read the MOC first.
+1. When you create a note, add a wikilink to it in the parent MOC's \`## Notas\` — **every** note, a notice, a reminder or a draft as much as documentation: a note nothing links to is found only by searching for it. When you already know the MOC (\`affectedMocs[0]\`, \`gather_context\` or \`list_tree\`), send the create and an \`edit\` that appends the link to \`## Notas\` in the same \`apply_changes\` — no need to read the MOC first. If you forget, BrainStack does it for you: a new note no other note links to is listed in the nearest MOC above it, and the answer says where in \`linkedFrom\` (\`linked\` for \`apply_changes\`). \`unreached\` means no MOC above it could take it: tell the user and propose creating one.
 2. When you create a subfolder, create its MOC and link it from the parent MOC's \`## Subcarpetas\`.
 3. When you \`move\` a note, the wikilink rewrite is handled by the server, and a renamed folder's own MOC is renamed with it. The parent MOCs aren't touched — \`affectedMocs\` lists the candidates (source-parent MOC and dest-parent MOC): remove the moved note from the old one's \`## Notas\` and add it to the new one's, as \`edit\`s in the same \`apply_changes\` as the \`move\`. Propose this update as part of the move.
 4. When you \`delete\` a note, remove its wikilink from the parent MOC's \`## Notas\` in the same operation — a \`delete\` and an \`edit\` that \`replace\`s the link's line with nothing, in one \`apply_changes\`. Nothing does this for you.
 5. Add a \`## Refs\` section at the bottom of every new note linking back to its MOC.
 
-The note-create step and its parent-MOC link are part of one save operation — no extra permission required. MOC edits triggered by a move or a delete are part of that plan and need the same approval as the operation itself.
+The note-create step and its parent-MOC link are part of one save operation — no extra permission required. Mention the MOC link when you propose the note. MOC edits triggered by a move or a delete are part of that plan and need the same approval as the operation itself.
 
 ## Wikilink discipline
 
