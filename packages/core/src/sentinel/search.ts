@@ -17,7 +17,7 @@ import {
   folderOf,
   type ContextVia,
 } from './score.js';
-import { MAX_TEXT_CHARS, type ContextSource } from './crawl.js';
+import { MAX_TEXT_CHARS, searchOwnFirst, sharedPaths, type ContextSource } from './crawl.js';
 import { resolveNames, withoutNamed } from './names.js';
 
 export const MAX_SEARCH_HITS = 50;
@@ -51,24 +51,28 @@ export async function searchNotes(source: ContextSource, input: SearchInput): Pr
   const index = await source.titles();
   const titleOf = new Map(index.map((n) => [n.path, n.title]));
   const { named, namedWords, focus } = resolveNames(query, index);
+  const shared = sharedPaths(index);
 
   // What was named is listed by name; the rest of the query is what is
   // searched. A query that is only a name searches for that name.
   const searched = withoutNamed(query, namedWords) || query;
-  const hits = await source.search(searched, limit);
+  // The reader's own hits and the shared ones are ranked apart, then weighed
+  // together by score, as the crawl does (searchOwnFirst).
+  const hits = await searchOwnFirst(source, searched, limit, shared);
   const snippetOf = new Map(hits.map((h) => [h.path, h.snippet ?? '']));
 
   const set = new CandidateSet();
   set.setContext({
     weights: new Map([[query, 1]]),
     namedFolders: [...new Set(focus.map(folderOf))],
+    shared,
   });
   for (const [path, { text, count }] of named) {
     set.offer({ path, score: NAMED_SCORE, via: { kind: 'named', text, count } });
   }
-  hits.forEach((hit, rank) => {
-    set.offer({ path: hit.path, score: 0, via: { kind: 'search', term: query, rank } });
-  });
+  for (const { path, rank } of hits) {
+    set.offer({ path, score: 0, via: { kind: 'search', term: query, rank } });
+  }
 
   return set
     .all()

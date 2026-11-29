@@ -29,6 +29,12 @@
 //    "what is X" lands on the overview, "how does X charge" on the pricing.
 //  - An index adds no links up: every note links up to its own. It also gets
 //    a linked note's excerpt, so named indexes cannot fill the budget.
+//  - A note from a folder somebody shared with the reader counts SHARED_FACTOR
+//    of what the same note would in their own vault, unless the text names it.
+//    Whoever can write in a shared folder decides what its notes say, and so
+//    how many of the searched words they repeat; at equal coverage the
+//    reader's own note comes first, and a shared one that answers clearly
+//    better still shows.
 //  - A decision is worth a little more, but only when the note is relevant on
 //    its own: it covers a term, or it is one hop from a named note. A decision
 //    that merely shares a generic word is not promoted for being a decision.
@@ -83,6 +89,13 @@ export const OUT_OF_FOLDER_FACTOR = 0.5;
 export const QUESTION_WEIGHT = 0.5;
 /** A relevant decision's score is multiplied by this. */
 export const DECISION_FACTOR = 1.1;
+/**
+ * A note in a folder shared with the reader, not named by the text, scores
+ * this share of what it would as the reader's own. Below 1 / DECISION_FACTOR,
+ * so being marked a decision never lifts a shared note over an own one that
+ * covers as much.
+ */
+export const SHARED_FACTOR = 0.8;
 /** The weights map's key for the question's own search. */
 export const QUESTION = '\u0000question';
 /** Search hits kept per term. */
@@ -173,6 +186,8 @@ export interface ScoringContext {
   weights: ReadonlyMap<string, number>;
   /** Folders of the notes the text names. Empty: no folder is outside. */
   namedFolders: readonly string[];
+  /** Notes from folders shared with the reader: they score SHARED_FACTOR unless named. */
+  shared?: ReadonlySet<string>;
 }
 
 const NO_CONTEXT: ScoringContext = { weights: new Map(), namedFolders: [] };
@@ -283,8 +298,9 @@ export class CandidateSet {
     const single = Math.max(0, ...[...links, ...asLink].map((r) => r.score));
 
     const base = SEARCH_SPAN * coverage;
-    const score = named ? NAMED_SCORE : base + this.capLinks(summed);
-    const best = named ? NAMED_SCORE : base + this.capLinks(single);
+    const factor = this.ctx.shared?.has(path) ? SHARED_FACTOR : 1;
+    const score = named ? NAMED_SCORE : (base + this.capLinks(summed)) * factor;
+    const best = named ? NAMED_SCORE : (base + this.capLinks(single)) * factor;
 
     const strongestHit = hits.reduce<Candidate | undefined>(
       (b, r) => (!b || contribution(r) > contribution(b) ? r : b),
