@@ -552,7 +552,7 @@ const userMentions: PgMigration = {
   name: '0016_pg_user_mentions',
   statements: [
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT`,
-    `ALTER TABLE users ADD COLUMN IF NOT EXISTS username_asked_at BIGINT`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS username_told_at BIGINT`,
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users (username)
        WHERE username IS NOT NULL`,
     `CREATE TABLE IF NOT EXISTS user_mentions (

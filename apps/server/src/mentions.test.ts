@@ -10,7 +10,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createBrainStack, type BrainStack } from './boot.js';
 import { _resetConfigForTests, loadConfig } from './config/env.js';
 import { SESSION_COOKIE } from './http/middleware/auth.js';
-import { USERNAME_ASK_EVERY_MS } from './services/MentionService.js';
 import { createTestDatabase, type TestDatabase } from './services/testDb.js';
 
 const logger = pino({ level: 'silent' });
@@ -88,33 +87,36 @@ beforeEach(async () => {
 });
 
 describe('usernames', () => {
-  it('are asked for by the assistant once, suggested from the email, and saved with set_username', async () => {
+  it('are given from the email, told once by the assistant, and changed with set_username', async () => {
     const pablo = await person('Pablo.Gomez@x.test');
 
     const first = await mcpCall(pablo.key, 'list_notes', {});
-    expect(noticesIn(first.texts)).toContain('has no username');
-    expect(noticesIn(first.texts)).toContain('"pablo.gomez"');
+    expect(noticesIn(first.texts)).toContain('by writing @pablo.gomez');
 
-    // Asked once, not on every call.
-    const second = await mcpCall(pablo.key, 'list_notes', {});
-    expect(second.texts).toHaveLength(1);
+    // Told once, not on every call.
+    expect((await mcpCall(pablo.key, 'list_notes', {})).texts).toHaveLength(1);
 
     const saved = await mcpCall(pablo.key, 'set_username', { username: '@Pablo' });
     expect(JSON.parse(saved.texts[0]!)).toEqual({ username: 'pablo', mentionAs: '@pablo' });
   });
 
-  it('are asked for again after a week without one', async () => {
-    const pablo = await person('pablo@x.test');
-    await mcpCall(pablo.key, 'list_notes', {});
-    const { users } = (await import('@brainstack/core/pg')).pgSchema;
-    const { eq } = await import('drizzle-orm');
-    await database.db
-      .update(users)
-      .set({ usernameAskedAt: Date.now() - USERNAME_ASK_EVERY_MS - 1 })
-      .where(eq(users.id, pablo.id));
-    expect(noticesIn((await mcpCall(pablo.key, 'list_notes', {})).texts)).toContain(
-      'has no username',
-    );
+  it('are given at boot to the accounts already there, each a different one', async () => {
+    const a = await bs.services.auth.ensureUser('ana@x.test');
+    const b = await bs.services.auth.ensureUser('ana@y.test');
+    expect(await bs.services.mentions.ensureAllUsernames()).toBe(2);
+    expect(
+      [
+        await bs.services.mentions.getUsername(a.id),
+        await bs.services.mentions.getUsername(b.id),
+      ].sort(),
+    ).toEqual(['ana', 'ana2']);
+    expect(await bs.services.mentions.ensureAllUsernames()).toBe(0);
+  });
+
+  it('are not told to someone who chose theirs', async () => {
+    const ana = await person('ana@x.test');
+    await trpc('mentions.setUsername', { username: 'anita' }, ana.cookie);
+    expect((await mcpCall(ana.key, 'list_notes', {})).texts).toHaveLength(1);
   });
 
   it('are unique and follow the rules', async () => {
@@ -130,7 +132,7 @@ describe('usernames', () => {
     expect(bad.status).toBe(400);
 
     const me = await trpcQuery('mentions.me', undefined, bo.cookie);
-    expect(me.data).toEqual({ username: null, suggested: 'bo' });
+    expect(me.data).toEqual({ username: 'bo' });
   });
 });
 
@@ -167,7 +169,7 @@ describe('mentions', () => {
 
     const next = await mcpCall(pablo.key, 'list_shared_with_me', {});
     const notice = noticesIn(next.texts);
-    expect(notice).toContain('mentioned in notes');
+    expect(notice).toContain('was mentioned in a note');
     expect(notice).toContain('@ana');
     expect(notice).toContain('"orbit/plan.md"');
     expect(notice).toContain(`ownerId "${ana.id}"`);
@@ -186,26 +188,48 @@ describe('mentions', () => {
     ]);
   });
 
-  it('are told only for what a save added', async () => {
+  it('are told again for a second mention in the same note, not for an edit of the line', async () => {
     const { ana, pablo } = await setup();
-    const created = await trpc(
-      'notes.create',
-      { path: 'orbit/plan.md', content: '@pablo uno' },
-      ana.cookie,
-    );
-    expect(created.status).toBe(200);
+    await trpc('notes.create', { path: 'orbit/plan.md', content: '@pablo uno' }, ana.cookie);
     await mcpCall(pablo.key, 'list_notes', {});
 
-    const note = await bs.services.notes.get(ana.id, 'orbit/plan.md');
+    let note = await bs.services.notes.get(ana.id, 'orbit/plan.md');
+    await trpc(
+      'notes.update',
+      { path: 'orbit/plan.md', content: '@pablo uno, corregido', expectedChecksum: note.checksum },
+      ana.cookie,
+    );
+    expect((await mcpCall(pablo.key, 'list_notes', {})).texts).toHaveLength(1);
+
+    note = await bs.services.notes.get(ana.id, 'orbit/plan.md');
     await trpc(
       'notes.update',
       {
         path: 'orbit/plan.md',
-        content: '@pablo uno, y @pablo dos',
+        content: '@pablo uno, corregido\n\n@pablo llamá al cliente',
         expectedChecksum: note.checksum,
       },
       ana.cookie,
     );
+    const notice = noticesIn((await mcpCall(pablo.key, 'list_notes', {})).texts);
+    expect(notice).toContain('@pablo llamá al cliente');
+    expect(notice).not.toContain('corregido');
+  });
+
+  it('are summarised when there are many, and come after the answer', async () => {
+    const { ana, pablo } = await setup();
+    for (const n of [1, 2, 3, 4]) {
+      await trpc('notes.create', { path: `orbit/n${n}.md`, content: `@pablo ${n}` }, ana.cookie);
+    }
+    const notice = noticesIn((await mcpCall(pablo.key, 'list_notes', {})).texts);
+    expect(notice).toContain('Answer what they asked first');
+    expect(notice).toContain('they have 4 new mentions');
+  });
+
+  it('are dropped when the note was deleted before they were told', async () => {
+    const { ana, pablo } = await setup();
+    await trpc('notes.create', { path: 'orbit/plan.md', content: '@pablo hola' }, ana.cookie);
+    await bs.services.notes.remove(ana.id, 'orbit/plan.md');
     expect((await mcpCall(pablo.key, 'list_notes', {})).texts).toHaveLength(1);
   });
 

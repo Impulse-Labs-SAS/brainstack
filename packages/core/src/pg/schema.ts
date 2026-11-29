@@ -179,12 +179,13 @@ export const users = pgTable(
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(0),
     /**
      * What other people write after an `@` to mention this user in a note.
-     * Lowercase, as Sentinel's `normalizeUsername` leaves it. Null until they
-     * pick one; nobody can mention them before.
+     * Lowercase, as Sentinel's `normalizeUsername` leaves it. Given from their
+     * email the first time it is needed, and theirs to change; null only until
+     * then.
      */
     username: text('username'),
-    /** When the user's assistant was last told to ask them for a username. */
-    usernameAskedAt: bigint('username_asked_at', { mode: 'number' }),
+    /** When the user's assistant was told to tell them their username. */
+    usernameToldAt: bigint('username_told_at', { mode: 'number' }),
   },
   (t) => ({
     emailIdx: index('idx_users_email').on(t.email),

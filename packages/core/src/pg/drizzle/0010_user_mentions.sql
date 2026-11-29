@@ -10,7 +10,7 @@ CREATE TABLE "user_mentions" (
 );
 --> statement-breakpoint
 ALTER TABLE "users" ADD COLUMN "username" text;--> statement-breakpoint
-ALTER TABLE "users" ADD COLUMN "username_asked_at" bigint;--> statement-breakpoint
+ALTER TABLE "users" ADD COLUMN "username_told_at" bigint;--> statement-breakpoint
 ALTER TABLE "user_mentions" ADD CONSTRAINT "user_mentions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "user_mentions" ADD CONSTRAINT "user_mentions_author_id_users_id_fk" FOREIGN KEY ("author_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "user_mentions" ADD CONSTRAINT "user_mentions_owner_id_users_id_fk" FOREIGN KEY ("owner_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

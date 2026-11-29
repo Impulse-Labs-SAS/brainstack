@@ -73,33 +73,59 @@ export interface HandleMention {
   snippet: string;
 }
 
-/**
- * Every `@username` in a note's body, first occurrence of each, in order.
- * Code spans and fences are skipped: `@decorator` in a snippet names nobody.
- */
-export function findHandleMentions(body: string): HandleMention[] {
+/** Every `@username` occurrence in a note's body, in order, code skipped. */
+function occurrences(body: string): HandleMention[] {
   const mask = buildCodeMask(body);
-  const seen = new Map<string, HandleMention>();
+  const found: HandleMention[] = [];
   for (const match of body.matchAll(MENTION_RE)) {
     const at = (match.index ?? 0) + (match[1]?.length ?? 0);
     if (mask[at]) continue;
     const username = normalizeUsername((match[2] ?? '').replace(/[_.-]+$/, ''));
-    if (!username || seen.has(username)) continue;
-    seen.set(username, { username, snippet: lineAround(body, at) });
+    if (username) found.push({ username, snippet: lineAround(body, at) });
   }
+  return found;
+}
+
+/**
+ * The people a note's body names with `@username`, each once, in order, with
+ * the first line that names them. Code spans and fences are skipped:
+ * `@decorator` in a snippet names nobody.
+ */
+export function findHandleMentions(body: string): HandleMention[] {
+  const seen = new Map<string, HandleMention>();
+  for (const m of occurrences(body)) if (!seen.has(m.username)) seen.set(m.username, m);
   return [...seen.values()];
 }
 
 /**
- * The people a save newly names: mentioned in `after` and not in `before`.
+ * The people a save newly names: those mentioned more times in `after` than
+ * in `before`, each once.
  *
- * By name, not by count — editing a paragraph that already said `@ana`, or
- * mentioning her a second time, does not tell her again. `before` is null for
- * a note that did not exist.
+ * By count, so a note that already said `@ana` tells her again when a second
+ * `@ana` is added — a running note gathers requests over weeks — while fixing
+ * a typo on her line, or moving it, tells nobody. The line reported is one
+ * `before` did not have, when there is one. `before` is null for a note that
+ * did not exist.
  */
 export function addedHandleMentions(before: string | null, after: string): HandleMention[] {
-  const had = new Set(before === null ? [] : findHandleMentions(before).map((m) => m.username));
-  return findHandleMentions(after).filter((m) => !had.has(m.username));
+  const old = before === null ? [] : occurrences(before);
+  const hadCount = new Map<string, number>();
+  for (const m of old) hadCount.set(m.username, (hadCount.get(m.username) ?? 0) + 1);
+  const oldLines = new Set(old.map((m) => `${m.username}\n${m.snippet}`));
+
+  const byUser = new Map<string, HandleMention[]>();
+  for (const m of occurrences(after)) {
+    const list = byUser.get(m.username);
+    if (list) list.push(m);
+    else byUser.set(m.username, [m]);
+  }
+  const added: HandleMention[] = [];
+  for (const [username, list] of byUser) {
+    if (list.length <= (hadCount.get(username) ?? 0)) continue;
+    const fresh = list.find((m) => !oldLines.has(`${username}\n${m.snippet}`));
+    added.push(fresh ?? list[list.length - 1]!);
+  }
+  return added;
 }
 
 function lineAround(body: string, at: number): string {

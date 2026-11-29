@@ -844,11 +844,9 @@ export const appRouter = t.router({
   // takes a session; reading who can be mentioned in a note takes being able
   // to read the note.
   mentions: t.router({
-    me: sessionProcedure.query(async ({ ctx }) => {
-      const mentions = mentionsOf(ctx);
-      const username = await mentions.getUsername(ctx.user.id);
-      return { username, suggested: username ? null : await mentions.suggestFor(ctx.user.id) };
-    }),
+    me: sessionProcedure.query(async ({ ctx }) => ({
+      username: await mentionsOf(ctx).ensureUsername(ctx.user.id),
+    })),
     setUsername: sessionProcedure
       .input(z.object({ username: field().min(1) }))
       .mutation(async ({ ctx, input }) => ({
@@ -863,9 +861,6 @@ export const appRouter = t.router({
         const readers = await ctx.sharing.readersOf(owner, input.path);
         return mentionsOf(ctx).people(readers.filter((id) => id !== ctx.user.id));
       }),
-    recent: protectedProcedure
-      .input(z.object({ limit: z.number().int().min(1).max(50).optional() }).optional())
-      .query(async ({ ctx, input }) => mentionsOf(ctx).recent(ctx.user.id, input?.limit)),
   }),
 });
 

@@ -24,7 +24,7 @@ export function registerMentionTools(
     'set_username',
     {
       title: 'Set my username',
-      description: `Set the username other people write after an @ to mention the user in a note ("@ana"); whoever is mentioned hears about it from their own assistant. Call it only with a name the user chose in this conversation. ${USERNAME_RULES}. Fails with ALREADY_EXISTS when someone else has it: ask for another.`,
+      description: `Set the username other people write after an @ to mention the user in a note ("@ana"); whoever is mentioned hears about it from their own assistant. Everyone starts with one made from their email; call this only to change it to a name the user chose in this conversation. ${USERNAME_RULES}. Fails with ALREADY_EXISTS when someone else has it: ask for another.`,
       inputSchema: { username: field().min(1) },
       annotations: { destructiveHint: false, idempotentHint: true },
     },
@@ -44,7 +44,7 @@ export function registerMentionTools(
     {
       title: 'List my mentions',
       description:
-        'The notes the user was mentioned in with their @username, newest first: who wrote it, the note (path, and ownerId for a shared folder), the line, and when. New mentions are already passed on with any tool answer; use this when the user asks to see them again. Also returns their username, null when they have none.',
+        'The notes the user was mentioned in with their @username, newest first: who wrote it, the note (path, and ownerId for a shared folder), the line, and when. New mentions are already passed on with any tool answer; use this when the user asks to see them again. Also returns their username.',
       inputSchema: { limit: z.number().int().min(1).max(50).optional() },
       annotations: { readOnlyHint: true },
     },
@@ -52,7 +52,7 @@ export function registerMentionTools(
       try {
         const userId = requireUserId();
         const [username, recent] = await Promise.all([
-          mentions.getUsername(userId),
+          mentions.ensureUsername(userId),
           mentions.recent(userId, limit ?? 20),
         ]);
         return JSON_TEXT({

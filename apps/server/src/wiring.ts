@@ -76,7 +76,10 @@ export function buildServices(opts: BuildServicesOptions): Services {
   const mentions = new MentionService({
     db: opts.db,
     logger: opts.logger,
-    canRead: (userId, ownerId, path) => sharing.canRead(userId, ownerId, path),
+    // Read lazily: `notes` is built below. A note that is gone can be read by
+    // nobody, so a mention of it is never passed on.
+    canRead: async (userId, ownerId, path) =>
+      (await sharing.canRead(userId, ownerId, path)) && (await notes.hasNote(ownerId, path)),
   });
 
   const notes = new NoteService({

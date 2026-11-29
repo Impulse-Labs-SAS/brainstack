@@ -1,5 +1,5 @@
 {
-  "id": "8ba711bb-ff92-41eb-9a96-89f7b888b7fe",
+  "id": "ecff7481-0fba-4edd-88ec-8f498d21aff2",
   "prevId": "bb59c1ae-d369-4a29-8c8c-38d3d1928bd9",
   "version": "7",
   "dialect": "postgresql",
@@ -2426,8 +2426,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "username_asked_at": {
-          "name": "username_asked_at",
+        "username_told_at": {
+          "name": "username_told_at",
           "type": "bigint",
           "primaryKey": false,
           "notNull": false

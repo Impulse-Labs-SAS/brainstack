@@ -163,8 +163,8 @@ function ProfileCard({
 }
 
 /**
- * The name people write after `@` to mention you in a note. Most people pick
- * it when their assistant asks; this is where it is seen and changed.
+ * The name people write after `@` to mention you in a note. Everyone starts
+ * with one made from their email; this is where it is seen and changed.
  */
 function UsernameCard() {
   const me = trpc.mentions.me.useQuery();
@@ -175,8 +175,8 @@ function UsernameCard() {
   const current = me.data?.username ?? null;
 
   useEffect(() => {
-    if (!touched) setValue(current ?? me.data?.suggested ?? '');
-  }, [current, me.data?.suggested, touched]);
+    if (!touched) setValue(current ?? '');
+  }, [current, touched]);
 
   async function submit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
@@ -208,7 +208,7 @@ function UsernameCard() {
             id="username"
             value={value}
             maxLength={31}
-            placeholder={me.data?.suggested ?? 'your.name'}
+            placeholder="your.name"
             autoComplete="username"
             spellCheck={false}
             onChange={(e) => {
@@ -220,7 +220,7 @@ function UsernameCard() {
           <p className="mt-1 text-xs text-fg-muted">
             {current
               ? `People mention you in a note by writing @${current}. Your assistant tells you the next time you use it.`
-              : 'Nobody can mention you until you pick one. Lowercase letters, digits, ".", "_" or "-".'}
+              : 'Lowercase letters, digits, ".", "_" or "-".'}
           </p>
         </div>
         {status?.error && <div className="text-xs text-danger">{status.error}</div>}

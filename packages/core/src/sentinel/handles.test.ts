@@ -91,8 +91,22 @@ describe('addedHandleMentions', () => {
 
   it('is only the people a save added', () => {
     const before = 'Hola @ana.';
-    const after = 'Hola @ana, y @ana de nuevo. Sumo a @bruno.';
+    const after = 'Hola @ana. Sumo a @bruno.';
     expect(addedHandleMentions(before, after).map((m) => m.username)).toEqual(['bruno']);
+  });
+
+  it('tells someone again when they are mentioned once more, with the new line', () => {
+    const before = '@ana revisá precios';
+    const after = '@ana revisá precios\n@ana llamá al cliente';
+    expect(addedHandleMentions(before, after)).toEqual([
+      { username: 'ana', snippet: '@ana llamá al cliente' },
+    ]);
+  });
+
+  it('is nobody when a mentioning line was only edited or moved', () => {
+    expect(
+      addedHandleMentions('@ana revisa precios\n\nfin', 'inicio\n\n@ana revisá precios'),
+    ).toEqual([]);
   });
 
   it('is nobody when a mention was only removed', () => {

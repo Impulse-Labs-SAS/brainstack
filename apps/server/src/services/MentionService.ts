@@ -7,6 +7,9 @@
 // asked through `canRead`, wired to `SharingService` — someone who cannot open
 // a note is never told it exists, however it names them.
 //
+// Everyone has a username: one made from their email, given the first time
+// it is needed (at boot for the accounts already here), which they can change.
+//
 // There is no live channel. A mention waits here until the mentioned person
 // next uses their assistant: every MCP answer carries what is pending (see
 // `mcp/notices.ts`) and stamps it delivered.
@@ -28,8 +31,6 @@ import type { NoteWrite } from './NoteService.js';
 
 const { users, userMentions } = pgSchema;
 
-/** How long after an assistant asked for a username it is asked again. */
-export const USERNAME_ASK_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
 /** Mentions one answer hands on, at most; the rest wait for the next. */
 export const MAX_MENTIONS_PER_NOTICE = 10;
 /** People one save may notify. Past it the rest are ignored, not queued. */
@@ -63,8 +64,8 @@ export interface PersonRef {
 /** What an assistant should pass on with its answer, if anything. */
 export interface MentionNotices {
   mentions: Mention[];
-  /** Set when the user has no username and their assistant should ask for one. */
-  askUsername: { suggested: string | null } | null;
+  /** The user's username, the one time their assistant should tell them what it is. */
+  newUsername: string | null;
 }
 
 export class MentionService {
@@ -104,7 +105,8 @@ export class MentionService {
     try {
       const updated = await this.opts.db
         .update(users)
-        .set({ username, updatedAt: this.now() })
+        // They chose it, so nobody has to tell them what it is.
+        .set({ username, updatedAt: this.now(), usernameToldAt: this.now() })
         .where(eq(users.id, userId))
         .returning({ id: users.id });
       if (updated.length === 0) throw new AppError('user not found', 'NOT_FOUND', 404);
@@ -119,21 +121,51 @@ export class MentionService {
     return username;
   }
 
-  /** A free username to offer the user, made from their email. */
-  async suggestFor(userId: string): Promise<string | null> {
+  /**
+   * The user's username, giving them one made from their email if they have
+   * none. Everyone gets one without being asked — a person who could only be
+   * mentioned after choosing a name would miss every mention written before —
+   * and anyone can change theirs afterwards.
+   */
+  async ensureUsername(userId: string): Promise<string | null> {
     const [row] = await this.opts.db
-      .select({ email: users.email })
+      .select({ username: users.username, email: users.email })
       .from(users)
       .where(eq(users.id, userId))
       .limit(1);
     if (!row) return null;
-    const base = suggestUsername(row.email);
-    if (!base) return null;
-    for (let n = 0; n < 20; n++) {
-      const candidate = n === 0 ? base : normalizeUsername(`${base.slice(0, 27)}${n + 1}`);
-      if (candidate && !(await this.isTaken(candidate, userId))) return candidate;
+    if (row.username) return row.username;
+    const base = suggestUsername(row.email) ?? 'user';
+    for (let n = 0; n < 50; n++) {
+      const candidate = n === 0 ? base : normalizeUsername(`${base.slice(0, 26)}${n + 1}`);
+      if (!candidate || (await this.isTaken(candidate, userId))) continue;
+      try {
+        const set = await this.opts.db
+          .update(users)
+          .set({ username: candidate })
+          .where(and(eq(users.id, userId), isNull(users.username)))
+          .returning({ id: users.id });
+        // Someone gave them one in between: that one stands.
+        return set.length > 0 ? candidate : this.getUsername(userId);
+      } catch {
+        // Taken between the check and the write: try the next.
+      }
     }
     return null;
+  }
+
+  /**
+   * Give a username to every account without one. Run at boot, so the people
+   * who were here before mentions existed can be mentioned from the start.
+   */
+  async ensureAllUsernames(): Promise<number> {
+    const rows = await this.opts.db
+      .select({ id: users.id })
+      .from(users)
+      .where(isNull(users.username));
+    let given = 0;
+    for (const { id } of rows) if (await this.ensureUsername(id)) given++;
+    return given;
   }
 
   private async isTaken(username: string, exceptUserId: string): Promise<boolean> {
@@ -145,16 +177,20 @@ export class MentionService {
     return rows.length > 0;
   }
 
-  /** The people among `userIds` who have a username, for the editor's `@`. */
+  /** `userIds` as people to mention, for the editor's `@`. */
   async people(userIds: readonly string[]): Promise<PersonRef[]> {
     if (userIds.length === 0) return [];
     const rows = await this.opts.db
       .select({ userId: users.id, username: users.username, displayName: users.displayName })
       .from(users)
       .where(inArray(users.id, [...userIds]));
-    return rows
-      .filter((r): r is PersonRef => r.username !== null)
-      .sort((a, b) => a.username.localeCompare(b.username));
+    const people: PersonRef[] = [];
+    for (const r of rows) {
+      // An account made since the last boot has none yet.
+      const username = r.username ?? (await this.ensureUsername(r.userId));
+      if (username) people.push({ ...r, username });
+    }
+    return people.sort((a, b) => a.username.localeCompare(b.username));
   }
 
   // -- Recording -------------------------------------------------------------
@@ -208,25 +244,22 @@ export class MentionService {
 
   /**
    * What the user's assistant should pass on now: mentions not yet delivered,
-   * oldest first, stamped delivered as they are handed over; and, when the
-   * user has no username and was not asked lately, a request to ask them.
+   * oldest first, stamped delivered as they are handed over; and, once, the
+   * username they were given.
    */
   async takeNotices(userId: string): Promise<MentionNotices> {
     const at = this.now();
     const [user] = await this.opts.db
-      .select({ username: users.username, askedAt: users.usernameAskedAt })
+      .select({ username: users.username, toldAt: users.usernameToldAt })
       .from(users)
       .where(eq(users.id, userId))
       .limit(1);
-    if (!user) return { mentions: [], askUsername: null };
+    if (!user) return { mentions: [], newUsername: null };
 
-    let askUsername: MentionNotices['askUsername'] = null;
-    if (
-      user.username === null &&
-      (user.askedAt === null || at - user.askedAt >= USERNAME_ASK_EVERY_MS)
-    ) {
-      await this.opts.db.update(users).set({ usernameAskedAt: at }).where(eq(users.id, userId));
-      askUsername = { suggested: await this.suggestFor(userId) };
+    let newUsername: string | null = null;
+    if (user.toldAt === null) {
+      newUsername = user.username ?? (await this.ensureUsername(userId));
+      await this.opts.db.update(users).set({ usernameToldAt: at }).where(eq(users.id, userId));
     }
 
     const pending = await this.list(userId, {
@@ -255,7 +288,7 @@ export class MentionService {
           ),
         );
     }
-    return { mentions: readable.map((m) => ({ ...m, deliveredAt: at })), askUsername };
+    return { mentions: readable.map((m) => ({ ...m, deliveredAt: at })), newUsername };
   }
 
   /**
