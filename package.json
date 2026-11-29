@@ -39,7 +39,7 @@
     }
   },
   "devDependencies": {
-    "@netlify/functions": "^6.1.1",
+    "@netlify/functions": "^6.1.2",
     "@netlify/zip-it-and-ship-it": "^16.6.0",
     "@types/node": "^24.0.0",
     "@typescript-eslint/eslint-plugin": "^7.18.0",
