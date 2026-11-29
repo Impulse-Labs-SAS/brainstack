@@ -6,6 +6,10 @@
 // answer, with words telling the assistant to pass them on. Handing them over
 // stamps them delivered (`MentionService.takeNotices`).
 //
+// A write that added mentions also says what became of them: who will be told,
+// and which usernames reached nobody, so the assistant can confirm it to the
+// user or offer to fix a name instead of guessing.
+//
 // The same block tells the assistant, once, which username the user was given
 // and to ask whether they want another, so people who only use BrainStack
 // through their assistant learn it and can change it there.
@@ -13,7 +17,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Logger } from 'pino';
 
-import type { MentionNotices, MentionService } from '../services/MentionService.js';
+import { takeMentionReports } from '../events.js';
+import type { MentionNotices, MentionReport, MentionService } from '../services/MentionService.js';
 
 /** Past this many mentions the assistant is asked for a one-line summary, not a line each. */
 export const SUMMARIZE_MENTIONS_OVER = 3;
@@ -64,11 +69,34 @@ export function noticeText(notices: MentionNotices, userId: string): string | nu
   return parts.length > 0 ? parts.join('\n') : null;
 }
 
+/**
+ * What became of the mentions this tool call's writes added, or null when
+ * they added none. Data as JSON, like the notices: a username is whatever the
+ * note said after an @.
+ */
+export function mentionReportText(reports: MentionReport[], userId: string): string | null {
+  if (reports.length === 0) return null;
+  const data = reports.map((r) => ({
+    path: r.path,
+    ...(r.ownerId === userId ? {} : { ownerId: r.ownerId }),
+    reached: r.reached,
+    notReached: r.notReached,
+  }));
+  return (
+    'BrainStack: the @mentions this write added, as JSON. People in `reached` hear about it from their ' +
+    'own assistant the next time they use it. A username in `notReached` reached nobody: no one by that ' +
+    'name can read the note. Tell the user in one line, in their language, who will be told; for each ' +
+    'name in `notReached`, say it reached nobody and offer to fix it. list_shares and list_shared_with_me ' +
+    'give the usernames of the people the user shares folders with.\n' +
+    JSON.stringify(data)
+  );
+}
+
 type ToolResult = { content?: Array<{ type: string; text?: string }>; isError?: boolean };
 
 /**
- * Makes every tool registered on `server` from here on append the user's
- * notices to its answer. A failure to read them is logged; the answer goes
+ * Makes every tool registered on `server` from here on append to its answer
+ * what became of the mentions it wrote, and the user's notices. A failure to read them is logged; the answer goes
  * back as it was.
  */
 export function attachNotices(
@@ -84,11 +112,18 @@ export function attachNotices(
       name,
       config as never,
       (async (...args: unknown[]) => {
+        takeMentionReports(); // only what this call writes
         const result = (await cb(...args)) as ToolResult;
+        const reported = mentionReportText(takeMentionReports(), userId);
         try {
-          const text = noticeText(await mentions.takeNotices(userId), userId);
-          if (text && result && Array.isArray(result.content)) {
-            return { ...result, content: [...result.content, { type: 'text', text }] };
+          const texts = [reported, noticeText(await mentions.takeNotices(userId), userId)].filter(
+            (t): t is string => t !== null,
+          );
+          if (texts.length > 0 && result && Array.isArray(result.content)) {
+            return {
+              ...result,
+              content: [...result.content, ...texts.map((text) => ({ type: 'text', text }))],
+            };
           }
         } catch (err) {
           logger.error({ err, tool: name }, 'reading mention notices failed');
