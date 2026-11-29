@@ -180,7 +180,7 @@ export const users = pgTable(
     /**
      * What other people write after an `@` to mention this user in a note.
      * Lowercase, as Sentinel's `normalizeUsername` leaves it. Given from their
-     * email the first time it is needed, and theirs to change; null only until
+     * name or email the first time it is needed, and theirs to change; null only until
      * then.
      */
     username: text('username'),

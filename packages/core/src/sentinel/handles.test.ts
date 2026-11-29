@@ -34,10 +34,16 @@ describe('normalizeUsername', () => {
 });
 
 describe('suggestUsername', () => {
-  it('makes one from an email', () => {
+  it('is the first name when there is one', () => {
+    expect(suggestUsername('anatorres7@example.com', 'Ana Torres')).toBe('ana');
+    expect(suggestUsername('x@example.com', '  José María Pérez ')).toBe('jose');
+  });
+
+  it('falls back to the email when the name gives nothing usable', () => {
     expect(suggestUsername('Pablo.Gómez@example.com')).toBe('pablo.gomez');
-    expect(suggestUsername('_ana+notes@example.com')).toBe('ananotes');
-    expect(suggestUsername('ana maria')).toBe('ana.maria');
+    expect(suggestUsername('_ana+notes@example.com', null)).toBe('ananotes');
+    expect(suggestUsername('bo@example.com', 'X')).toBe('bo');
+    expect(suggestUsername('li@example.com', '李 小龍')).toBe('li');
   });
 
   it('gives up when nothing usable is left', () => {

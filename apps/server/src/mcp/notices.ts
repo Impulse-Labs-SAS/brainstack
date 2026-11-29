@@ -6,9 +6,9 @@
 // answer, with words telling the assistant to pass them on. Handing them over
 // stamps them delivered (`MentionService.takeNotices`).
 //
-// The same block tells the assistant, once, which username the user was given,
-// so people who only use BrainStack through their assistant learn it and can
-// change it there.
+// The same block tells the assistant, once, which username the user was given
+// and to ask whether they want another, so people who only use BrainStack
+// through their assistant learn it and can change it there.
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Logger } from 'pino';
@@ -61,8 +61,9 @@ export function noticeText(notices: MentionNotices, userId: string): string | nu
   if (notices.newUsername) {
     parts.push(
       `BrainStack: other people can now mention the user in a note by writing @${notices.newUsername}, ` +
-        'and their assistant tells them. At the end of your answer, tell them once, in one line, ' +
-        'in their language, that this is their username and that you can change it (set_username).',
+        'and their assistant tells them. At the end of your answer, in one line, in their ' +
+        'language, tell them this is their username and ask whether they want a different ' +
+        'one; if they name one, save it with set_username. Ask once only.',
     );
   }
   return parts.length > 0 ? parts.join('\n') : null;

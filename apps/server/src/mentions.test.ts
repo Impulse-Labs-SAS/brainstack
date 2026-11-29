@@ -92,6 +92,7 @@ describe('usernames', () => {
 
     const first = await mcpCall(pablo.key, 'list_notes', {});
     expect(noticesIn(first.texts)).toContain('by writing @pablo.gomez');
+    expect(noticesIn(first.texts)).toContain('ask whether they want a different one');
 
     // Told once, not on every call.
     expect((await mcpCall(pablo.key, 'list_notes', {})).texts).toHaveLength(1);
@@ -100,17 +101,20 @@ describe('usernames', () => {
     expect(JSON.parse(saved.texts[0]!)).toEqual({ username: 'pablo', mentionAs: '@pablo' });
   });
 
-  it('are given at boot to the accounts already there, each a different one', async () => {
-    const a = await bs.services.auth.ensureUser('ana@x.test');
-    const b = await bs.services.auth.ensureUser('ana@y.test');
-    expect(await bs.services.mentions.ensureAllUsernames()).toBe(2);
-    expect(
-      [
-        await bs.services.mentions.getUsername(a.id),
-        await bs.services.mentions.getUsername(b.id),
-      ].sort(),
-    ).toEqual(['ana', 'ana2']);
-    expect(await bs.services.mentions.ensureAllUsernames()).toBe(0);
+  it('are given at boot to the accounts already there: the first name, else the email, each different', async () => {
+    const { auth, mentions } = bs.services;
+    const named = await auth.ensureUser('pgomez77@x.test');
+    await auth.updateProfile(named.id, { displayName: 'Pablo Gómez' });
+    const a = await auth.ensureUser('ana@x.test');
+    const b = await auth.ensureUser('ana@y.test');
+
+    expect(await mentions.ensureAllUsernames()).toBe(3);
+    expect(await mentions.getUsername(named.id)).toBe('pablo');
+    expect([await mentions.getUsername(a.id), await mentions.getUsername(b.id)].sort()).toEqual([
+      'ana',
+      'ana2',
+    ]);
+    expect(await mentions.ensureAllUsernames()).toBe(0);
   });
 
   it('are not told to someone who chose theirs', async () => {

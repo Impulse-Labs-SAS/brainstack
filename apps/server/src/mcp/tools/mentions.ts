@@ -24,7 +24,7 @@ export function registerMentionTools(
     'set_username',
     {
       title: 'Set my username',
-      description: `Set the username other people write after an @ to mention the user in a note ("@ana"); whoever is mentioned hears about it from their own assistant. Everyone starts with one made from their email; call this only to change it to a name the user chose in this conversation. ${USERNAME_RULES}. Fails with ALREADY_EXISTS when someone else has it: ask for another.`,
+      description: `Set the username other people write after an @ to mention the user in a note ("@ana"); whoever is mentioned hears about it from their own assistant. Everyone starts with one made from their first name or email; call this only to change it to a name the user chose in this conversation. ${USERNAME_RULES}. Fails with ALREADY_EXISTS when someone else has it: ask for another.`,
       inputSchema: { username: field().min(1) },
       annotations: { destructiveHint: false, idempotentHint: true },
     },

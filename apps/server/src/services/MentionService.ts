@@ -7,7 +7,7 @@
 // asked through `canRead`, wired to `SharingService` — someone who cannot open
 // a note is never told it exists, however it names them.
 //
-// Everyone has a username: one made from their email, given the first time
+// Everyone has a username: one made from their first name or email, given the first time
 // it is needed (at boot for the accounts already here), which they can change.
 //
 // There is no live channel. A mention waits here until the mentioned person
@@ -122,20 +122,20 @@ export class MentionService {
   }
 
   /**
-   * The user's username, giving them one made from their email if they have
-   * none. Everyone gets one without being asked — a person who could only be
+   * The user's username, giving them one made from their first name — or
+   * their email, without a name — if they have none. Everyone gets one without being asked — a person who could only be
    * mentioned after choosing a name would miss every mention written before —
    * and anyone can change theirs afterwards.
    */
   async ensureUsername(userId: string): Promise<string | null> {
     const [row] = await this.opts.db
-      .select({ username: users.username, email: users.email })
+      .select({ username: users.username, email: users.email, displayName: users.displayName })
       .from(users)
       .where(eq(users.id, userId))
       .limit(1);
     if (!row) return null;
     if (row.username) return row.username;
-    const base = suggestUsername(row.email) ?? 'user';
+    const base = suggestUsername(row.email, row.displayName) ?? 'user';
     for (let n = 0; n < 50; n++) {
       const candidate = n === 0 ? base : normalizeUsername(`${base.slice(0, 26)}${n + 1}`);
       if (!candidate || (await this.isTaken(candidate, userId))) continue;

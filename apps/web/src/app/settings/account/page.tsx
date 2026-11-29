@@ -164,7 +164,7 @@ function ProfileCard({
 
 /**
  * The name people write after `@` to mention you in a note. Everyone starts
- * with one made from their email; this is where it is seen and changed.
+ * with one made from their name; this is where it is seen and changed.
  */
 function UsernameCard() {
   const me = trpc.mentions.me.useQuery();

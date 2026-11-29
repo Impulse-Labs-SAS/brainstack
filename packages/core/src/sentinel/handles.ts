@@ -37,22 +37,28 @@ export function normalizeUsername(input: string): string | null {
   return USERNAME_RE.test(name) ? name : null;
 }
 
-/**
- * A username to offer someone who has none, made from their email's local
- * part (or any other text): accents folded, everything else that may not
- * appear in one dropped. Null when nothing usable is left.
- */
-export function suggestUsername(from: string): string | null {
-  const local = (from.split('@')[0] ?? '')
+/** `text` with accents folded and everything a username may not hold dropped. */
+function usernameFrom(text: string): string | null {
+  const folded = text
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/\s+/g, '.')
     .replace(/[^a-z0-9_.-]/g, '')
     .replace(/^[^a-z0-9]+/, '')
     .slice(0, USERNAME_MAX)
     .replace(/[^a-z0-9]+$/, '');
-  return normalizeUsername(local);
+  return normalizeUsername(folded);
+}
+
+/**
+ * A username for someone who has none: their first name when they gave a
+ * name ("Ana Torres" is `ana`), which is what people would type after an `@`;
+ * otherwise the local part of their email, which is often longer and odder
+ * (`anatorres7`). Null when neither leaves anything usable.
+ */
+export function suggestUsername(email: string, displayName?: string | null): string | null {
+  const firstName = (displayName ?? '').trim().split(/\s+/)[0] ?? '';
+  return usernameFrom(firstName) ?? usernameFrom(email.split('@')[0] ?? '');
 }
 
 /**
