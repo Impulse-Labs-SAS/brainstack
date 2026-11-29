@@ -140,9 +140,15 @@ export function buildToolContext({
    * Run writes through the batch, then note in the crawl history what landed —
    * after the crawl the assistant read from, for the Sentinel view to replay.
    */
-  const save = async (changes: Change[]) => {
+  const save = async (changes: Change[], { linkUnreached = true } = {}) => {
     const userId = requireUserId();
-    const report = await applyChanges(notes, userId, changes, SAVE);
+    const report = await applyChanges(notes, userId, changes, {
+      ...SAVE,
+      linkUnreached,
+      // A new note nothing links to is linked from the index above it; the
+      // index may sit outside a folder shared with the caller, so ask.
+      mayWrite: (owner, path) => sharing.canWrite(userId, owner, path),
+    });
     await crawls.recordWrites(
       userId,
       principal?.clientRef ?? null,
@@ -159,8 +165,18 @@ export function buildToolContext({
     return report;
   };
   const writeOne = async (write: Change) => {
-    const [result] = (await save([write])).results;
-    if (result!.status === 'done') return { done: result! };
+    const report = await save([write]);
+    const [result] = report.results;
+    if (result!.status === 'done') {
+      return {
+        done: result!,
+        // What linking the new note took, when it took anything.
+        reach: {
+          ...(report.linked.length ? { linkedFrom: report.linked.map((l) => l.index) } : {}),
+          ...(report.unreached.length ? { unreached: report.unreached } : {}),
+        },
+      };
+    }
     const { code, message } = result!.error!;
     return {
       failed: {

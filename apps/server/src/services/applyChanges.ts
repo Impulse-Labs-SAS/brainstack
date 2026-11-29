@@ -42,6 +42,7 @@ import {
   fitsNoteLimit,
   HOW_TO_SPLIT,
   noteSize,
+  planReach,
   summarizeChanges,
   touchedByMoves,
   type NoteEdit,
@@ -108,6 +109,14 @@ export interface ChangeReport {
    * with their checksum now, so a later edit does not fail as CHANGED.
    */
   touched: Array<{ path: string; checksum: string; ownerId?: string }>;
+  /**
+   * Indexes this call linked a new note from because nothing else did: every
+   * note an assistant creates stays reachable by following links (Sentinel's
+   * reach.ts says why).
+   */
+  linked: Array<{ index: string; notes: string[]; checksum?: string; ownerId?: string }>;
+  /** New notes no index could take, and what to do about it. */
+  unreached: Array<{ path: string; reason: string; ownerId?: string }>;
   /** One line on what was done. */
   summary: string;
 }
@@ -120,13 +129,24 @@ export interface ApplyOptions {
   onUnexpected: (err: unknown) => void;
   /** Characters a note's body may reach; unset, notes may be any length the input limits allow. */
   maxChars?: number;
+  /**
+   * May the caller write this note? Asked before linking a new note from an
+   * index the plan did not name. Permission is the caller's to decide; unset,
+   * only the caller's own vault is written.
+   */
+  mayWrite?: (owner: string, path: string) => Promise<boolean>;
+  /**
+   * False when this call is one batch of several and a later one writes the
+   * index that links what this one created (`import_document`). Default true.
+   */
+  linkUnreached?: boolean;
 }
 
 export async function applyChanges(
   notes: NoteService,
   viewerId: string,
   changes: readonly Change[],
-  { onUnexpected, maxChars }: ApplyOptions,
+  { onUnexpected, maxChars, mayWrite, linkUnreached = true }: ApplyOptions,
 ): Promise<ChangeReport> {
   if (changes.length > MAX_CHANGES) {
     throw new AppError(
@@ -161,7 +181,14 @@ export async function applyChanges(
       const r = checked[i]!;
       return 'error' in r ? { ...head(c), status: 'failed', error: r.error } : head(c);
     });
-    return { saved: false, results, touched: [], summary: summarizeChanges(results) };
+    return {
+      saved: false,
+      results,
+      touched: [],
+      linked: [],
+      unreached: [],
+      summary: summarizeChanges(results),
+    };
   }
 
   // -- Phase two: write, in order --------------------------------------------
@@ -185,8 +212,88 @@ export async function applyChanges(
       break;
     }
   }
+  const { linked, unreached } = !linkUnreached
+    ? { linked: [], unreached: [] }
+    : await reach(notes, viewerId, changes, results, {
+        maxChars,
+        failure,
+        mayWrite: mayWrite ?? (async (owner) => owner === viewerId),
+      });
   const touched = await touchedBy(notes, viewerId, changes, results);
-  return { saved, results, touched, summary: summarizeChanges(results) };
+  return { saved, results, touched, linked, unreached, summary: summarizeChanges(results) };
+}
+
+/**
+ * Link every note this plan created that nothing links to from the nearest
+ * index above it. Runs after the plan, so a link the plan itself added — to
+ * the index, from a sibling — counts, and only what is still missing is
+ * written. A failure here leaves the plan's writes as they are and is told as
+ * `unreached`: the note is saved, just not yet linked.
+ */
+async function reach(
+  notes: NoteService,
+  viewerId: string,
+  changes: readonly Change[],
+  results: readonly ChangeResult[],
+  {
+    maxChars,
+    failure,
+    mayWrite,
+  }: {
+    maxChars: number | undefined;
+    failure: (err: unknown) => ChangeResult['error'];
+    mayWrite: (owner: string, path: string) => Promise<boolean>;
+  },
+): Promise<Pick<ChangeReport, 'linked' | 'unreached'>> {
+  const created = changes.flatMap((c, i) =>
+    c.action === 'create' && results[i]!.status === 'done'
+      ? [{ owner: c.owner, path: results[i]!.path }]
+      : [],
+  );
+  const who = (owner: string) => (owner !== viewerId ? { ownerId: owner } : {});
+  const linked: ChangeReport['linked'] = [];
+  const unreached: ChangeReport['unreached'] = [];
+  if (created.length === 0) return { linked, unreached };
+
+  const plan = await planReach(created, {
+    hasNote: (owner, path) => notes.hasNote(owner, path),
+    linkedFrom: async (owner, path) =>
+      (await notes.listLinks(owner, path))
+        .map((l) => l.sourcePath)
+        .filter((source) => source !== path),
+    body: async (owner, path) => (await notes.get(owner, path)).body,
+    mayWrite,
+  });
+  for (const u of plan.unreached)
+    unreached.push({ path: u.path, reason: u.reason, ...who(u.owner) });
+  for (const l of plan.links) {
+    try {
+      const planned = await notes.planEdit(l.owner, l.index, l.edits);
+      if (
+        maxChars !== undefined &&
+        !fitsNoteLimit(planned.size.after, planned.size.before, maxChars)
+      ) {
+        throw tooLong(l.index, planned.size.after, planned.size.before, maxChars);
+      }
+      const done = await notes.writePlanned(l.owner, planned);
+      linked.push({
+        index: l.index,
+        notes: l.notes,
+        ...(done.checksum ? { checksum: done.checksum } : {}),
+        ...who(l.owner),
+      });
+    } catch (err) {
+      const { message } = failure(err)!;
+      for (const path of l.notes) {
+        unreached.push({
+          path,
+          reason: `could not link it from ${l.index}: ${message}`,
+          ...who(l.owner),
+        });
+      }
+    }
+  }
+  return { linked, unreached };
 }
 
 const key = (owner: string, path: string) => `${owner}\u0000${path}`;
