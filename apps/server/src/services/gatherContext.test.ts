@@ -557,6 +557,37 @@ describe('gatherContext', () => {
     expect(planes!.score - next!.score).toBeGreaterThan(0.05);
   });
 
+  it('keeps the caller’s own match first when a shared folder repeats the words more', async () => {
+    // More shared notes than search asks for, each saying the words over and
+    // over: ranked together, they would fill every place kept.
+    for (let i = 0; i < 30; i++) {
+      await notes.create(
+        SOMEONE_ELSE,
+        `shared/r${i}.md`,
+        `# Refunds ${i}\n\n${'refunds '.repeat(20)}`,
+      );
+    }
+    await notes.create(ME, 'policy.md', '# Customer policy\n\nWe handle refunds by email.');
+    const scopes = [{ ownerId: SOMEONE_ELSE, folderPath: 'shared' }];
+
+    const result = await gatherContext(
+      { notes, search },
+      ME,
+      { text: 'refunds?', terms: ['refunds'] },
+      scopes,
+    );
+    expect(result.notes[0]).toMatchObject({ path: 'policy.md' });
+    expect(result.notes.some((n) => n.ownerId === SOMEONE_ELSE)).toBe(true);
+
+    const hits = await searchBrain(
+      { notes, search },
+      ME,
+      { query: 'refunds', scope: 'all' },
+      scopes,
+    );
+    expect(hits[0]).toMatchObject({ path: 'policy.md', ownerId: ME });
+  });
+
   it('never returns another user’s notes, however plainly the text names them', async () => {
     await notes.create(SOMEONE_ELSE, 'secret.md', '# Secret project\n\nHidden.');
     await notes.create(ME, 'mine.md', '# My project');

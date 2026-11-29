@@ -119,6 +119,13 @@ export interface ContextSource {
    */
   search(query: string, limit: number): Promise<Array<{ path: string; snippet?: string }>>;
   /**
+   * The same search over the reader's own notes only. Optional; asked only
+   * when `search` came back full and held fewer than `limit` own notes, so
+   * shared notes that repeat the words more cannot crowd the reader's own out
+   * of the hits (searchOwnFirst).
+   */
+  searchOwn?(query: string, limit: number): Promise<Array<{ path: string; snippet?: string }>>;
+  /**
    * How many of the reader's notes match each query, with the same matching
    * as `search`, in one call: how rare each term is. Optional; without it
    * every term weighs the same.
@@ -141,6 +148,7 @@ export async function crawlContext(
   const index = await source.titles();
   const titleOf = new Map(index.map((n) => [n.path, n.title]));
   const title = (path: string) => titleOf.get(path) ?? path;
+  const shared = sharedPaths(index);
 
   const set = new CandidateSet();
   const { named, unresolved, settledTerms, undecided, namedWords, focus } = resolveNames(
@@ -165,8 +173,8 @@ export async function crawlContext(
     .filter((t) => t.query !== '');
   let termsResolved = 0;
   const weights = new Map<string, number>();
-  const termHits: Array<{ term: string; query: string; hits: Array<{ path: string }> }> = [];
-  for (const { term, query, hits } of await searchTerms(source, vague)) {
+  const termHits: Array<{ term: string; query: string; hits: RankedHit[] }> = [];
+  for (const { term, query, hits } of await searchTerms(source, vague, shared)) {
     if (hits.length === 0) {
       unresolved.push({ term, reason: 'no-match' });
       continue;
@@ -191,7 +199,9 @@ export async function crawlContext(
   const words = meaningfulWords(text).filter((w) => !namedWords.has(foldForMatch(w)));
   const questionHits =
     words.length > 0
-      ? (await source.search(words.join(' '), PROMPT_HITS)).filter((h) => !undecided.has(h.path))
+      ? (await searchOwnFirst(source, words.join(' '), PROMPT_HITS, shared)).filter(
+          (h) => !undecided.has(h.path),
+        )
       : [];
   if (questionHits.length > 0) {
     const termWeights = [...weights.values()];
@@ -205,15 +215,16 @@ export async function crawlContext(
   set.setContext({
     weights,
     namedFolders: [...new Set(focus.map(folderOf))],
+    shared,
   });
   for (const { term, hits } of termHits) {
-    hits.forEach((hit, rank) => {
-      set.offer({ path: hit.path, score: 0, via: { kind: 'search', term, rank } });
-    });
+    for (const { path, rank } of hits) {
+      set.offer({ path, score: 0, via: { kind: 'search', term, rank } });
+    }
   }
-  questionHits.forEach((hit, rank) => {
-    set.offer({ path: hit.path, score: 0, via: { kind: 'prompt', rank } });
-  });
+  for (const { path, rank } of questionHits) {
+    set.offer({ path, score: 0, via: { kind: 'prompt', rank } });
+  }
 
   // -- Expand along wikilinks ------------------------------------------------
   let frontier = topFrontier(
@@ -297,8 +308,9 @@ async function withSections(source: ContextSource, notes: ContextNote[]): Promis
 async function searchTerms(
   source: ContextSource,
   terms: ReadonlyArray<{ term: string; query: string }>,
-): Promise<Array<{ term: string; query: string; hits: Array<{ path: string }> }>> {
-  const out: Array<{ term: string; query: string; hits: Array<{ path: string }> }> = [];
+  shared: ReadonlySet<string>,
+): Promise<Array<{ term: string; query: string; hits: RankedHit[] }>> {
+  const out: Array<{ term: string; query: string; hits: RankedHit[] }> = [];
   for (let i = 0; i < terms.length; i += SEARCH_BATCH) {
     const batch = terms.slice(i, i + SEARCH_BATCH);
     out.push(
@@ -306,12 +318,51 @@ async function searchTerms(
         batch.map(async ({ term, query }) => ({
           term,
           query,
-          hits: await source.search(query, SEARCH_HITS_PER_TERM),
+          hits: await searchOwnFirst(source, query, SEARCH_HITS_PER_TERM, shared),
         })),
       )),
     );
   }
   return out;
+}
+
+/** A search hit with the place it ranked among the notes of its kind: the reader's own, or shared. */
+export interface RankedHit {
+  path: string;
+  snippet?: string;
+  rank: number;
+}
+
+/** The notes of an index that come from folders shared with the reader. */
+export function sharedPaths(index: readonly NameEntry[]): Set<string> {
+  return new Set(index.filter((n) => n.secondary).map((n) => n.path));
+}
+
+/**
+ * Up to `limit` of the reader's own hits and up to `limit` shared ones, each
+ * ranked among its own kind. Full-text ranking rewards a note for repeating
+ * the searched words, and whoever writes in a shared folder chooses how often
+ * its notes do: ranked together, a few such notes would take every place
+ * kept and push the reader's own notes out before scoring could weigh them.
+ * Kept apart, a shared note can only outrank another shared one; against the
+ * reader's notes it is weighed by score, at SHARED_FACTOR (score.ts).
+ */
+export async function searchOwnFirst(
+  source: ContextSource,
+  query: string,
+  limit: number,
+  shared: ReadonlySet<string>,
+): Promise<RankedHit[]> {
+  const hits = await source.search(query, limit);
+  let own = hits.filter((h) => !shared.has(h.path));
+  const theirs = hits.filter((h) => shared.has(h.path)).slice(0, limit);
+  if (own.length < limit && hits.length >= limit && source.searchOwn) {
+    own = (await source.searchOwn(query, limit)).filter((h) => !shared.has(h.path));
+  }
+  return [
+    ...own.slice(0, limit).map((h, rank) => ({ ...h, rank })),
+    ...theirs.map((h, rank) => ({ ...h, rank })),
+  ];
 }
 
 /**

@@ -52,8 +52,7 @@ export interface Placed {
 
 type LinkedVia = Extract<ContextNote['via'], { kind: 'linked' }>;
 export type PlacedVia =
-  | Exclude<ContextNote['via'], LinkedVia>
-  | (LinkedVia & { fromOwnerId?: string });
+  Exclude<ContextNote['via'], LinkedVia> | (LinkedVia & { fromOwnerId?: string });
 
 export type GatherContextNote = Omit<ContextNote, 'via'> & Placed & { via: PlacedVia };
 
@@ -151,6 +150,18 @@ export function vaultSource(
         snippet: h.snippet,
       }));
     },
+    // Asked by Sentinel only when shared notes filled `search` and the
+    // caller's own may have been left out of it.
+    searchOwn: async (query, limit) =>
+      (
+        await deps.search.search(viewerId, query, {
+          limit: Math.max(SEARCH_CANDIDATES, limit),
+          includeMine: true,
+        })
+      )
+        .filter((h) => h.ownerId === viewerId)
+        .slice(0, limit)
+        .map((h) => ({ path: h.path, snippet: h.snippet })),
     counts: (queries) => deps.search.counts(viewerId, queries, scopes),
   };
 }
