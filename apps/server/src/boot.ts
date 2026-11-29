@@ -111,6 +111,10 @@ export async function createBrainStack(opts: CreateBrainStackOptions): Promise<B
   }
   if (cfg.OPEN_SIGNUP) logger.info('OPEN_SIGNUP is on: anyone who reaches this server can sign up');
 
+  // Accounts from before mentions existed, or made since the last boot.
+  const named = await services.mentions.ensureAllUsernames();
+  if (named > 0) logger.info({ accounts: named }, 'gave usernames to accounts without one');
+
   // Turning the history off, or shortening it, takes effect now rather than
   // at the next crawl.
   await services.crawls.applyRetention();
@@ -156,6 +160,7 @@ export async function createBrainStack(opts: CreateBrainStackOptions): Promise<B
       crossOwner: services.crossOwner,
       auth: services.auth,
       crawls: services.crawls,
+      mentions: services.mentions,
       logger,
       principal,
       plugins,
@@ -190,6 +195,7 @@ export async function createBrainStack(opts: CreateBrainStackOptions): Promise<B
     invites: services.invites,
     crossOwner: services.crossOwner,
     crawls: services.crawls,
+    mentions: services.mentions,
     totp: services.totp,
     ...(services.google ? { google: services.google } : {}),
     resolveUserForApiKey: services.resolveUserForApiKey,
