@@ -55,6 +55,21 @@ const PASSWORD_MIN = 8;
 /** Room for a long name, short of enough to break the layouts that print it. */
 const MAX_DISPLAY_NAME = 120;
 
+/**
+ * A display name as stored: one line, inner whitespace collapsed, control
+ * characters gone, null when nothing is left. A name is shown to other people
+ * and handed to their assistants (a mention's author, a folder's owner); a line
+ * break in it is how text someone typed into their profile could pass for
+ * something the server wrote. Cut to the limit rather than refused, since a
+ * name from Google is not something the person typed here.
+ */
+export function cleanDisplayName(input: string | null | undefined): string | null {
+  const one = (input ?? '')
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return one === '' ? null : one.slice(0, MAX_DISPLAY_NAME);
+}
 
 export interface AuthServiceOptions {
   db: PgDb;
@@ -312,7 +327,7 @@ export class AuthService {
       .values({
         id: nanoid(),
         email,
-        displayName: displayName ?? null,
+        displayName: cleanDisplayName(displayName),
         emailVerified: verified,
         passwordHash,
         createdAt: now,
@@ -577,7 +592,9 @@ export class AuthService {
     const row = await this.rowByEmail(rawEmail);
     if (!row || row.emailVerified) return { url: null };
     if (!this.opts.email) {
-      this.opts.logger.warn('verification email requested, but this instance has no email configured');
+      this.opts.logger.warn(
+        'verification email requested, but this instance has no email configured',
+      );
       return { url: null };
     }
     // One message per address per cooldown: anyone may ask for it, and
@@ -869,7 +886,7 @@ export class AuthService {
       .values({
         id: nanoid(),
         email,
-        displayName: input.displayName ?? null,
+        displayName: cleanDisplayName(input.displayName),
         emailVerified: true,
         googleId: input.googleId,
         createdAt: now,
@@ -942,6 +959,7 @@ export class AuthService {
 
     if (input.displayName !== undefined) {
       const trimmed = (input.displayName ?? '').trim();
+      // Too long is refused here, where the person typed it and can shorten it.
       if (trimmed.length > MAX_DISPLAY_NAME) {
         throw new AppError(
           `display name is longer than ${MAX_DISPLAY_NAME} characters`,
@@ -949,7 +967,7 @@ export class AuthService {
           400,
         );
       }
-      patch.displayName = trimmed === '' ? null : trimmed;
+      patch.displayName = cleanDisplayName(trimmed);
     }
 
     const [updated] = await this.opts.db
