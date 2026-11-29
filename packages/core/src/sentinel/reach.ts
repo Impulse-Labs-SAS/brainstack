@@ -113,7 +113,8 @@ export function indexEdit(
   const text = lines.join('\n');
   return matches.length === 1
     ? { op: 'append', text, section: matches[0]!.heading }
-    : { op: 'append', text: `## ${section}\n\n${text}` };
+    : // The blank line keeps the new heading off the line it lands after.
+      { op: 'append', text: `\n## ${section}\n\n${text}` };
 }
 
 /**

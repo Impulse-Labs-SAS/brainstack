@@ -367,7 +367,7 @@ describe('every new note stays reachable', () => {
       ],
     });
     expect(await body(OWNER.id, 'orbit/_orbit.md')).toContain(
-      '## Subcarpetas\n\n- [[orbit/ideas/_ideas]]',
+      '## Refs\n\n## Subcarpetas\n\n- [[orbit/ideas/_ideas]]',
     );
     expect(await body(OWNER.id, 'orbit/ideas/_ideas.md')).toContain('- [[orbit/ideas/one]]');
   });

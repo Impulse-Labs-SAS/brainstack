@@ -46,7 +46,7 @@ describe('indexEdit', () => {
   it('adds the section when the index has none', () => {
     expect(indexEdit('# Orbit\n', 'Subcarpetas', ['- [[x/_x]]'])).toEqual({
       op: 'append',
-      text: '## Subcarpetas\n\n- [[x/_x]]',
+      text: '\n## Subcarpetas\n\n- [[x/_x]]',
     });
   });
 
@@ -114,7 +114,7 @@ describe('planReach', () => {
       {
         owner: 'u',
         index: 'orbit/_orbit.md',
-        edits: [{ op: 'append', text: '## Notas\n\n- [[orbit/avisos/a]]\n- [[orbit/avisos/b]]' }],
+        edits: [{ op: 'append', text: '\n## Notas\n\n- [[orbit/avisos/a]]\n- [[orbit/avisos/b]]' }],
         notes: ['orbit/avisos/a.md', 'orbit/avisos/b.md'],
       },
     ]);
