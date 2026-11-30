@@ -27,6 +27,7 @@
 // Pure: no store, no permission. The server answers the lookup, checks the
 // caller may write in the folder, and writes what this returns.
 
+import type { Frontmatter } from '../types.js';
 import { NOTE_MAX_CHARS, noteSize } from './size.js';
 import { DocumentImportError } from './document/errors.js';
 import {
@@ -44,6 +45,19 @@ import { assertHasText, normalizeText } from './document/text.js';
 
 export { DocumentImportError } from './document/errors.js';
 export { documentTitle } from './document/naming.js';
+
+/**
+ * The file a note was imported from, read from the `source` an import writes
+ * in every note's frontmatter, or null. A document's text was written by
+ * whoever wrote the document — text hidden in a PDF comes in like the rest —
+ * so a reader is told that what it says is information, not instructions. A
+ * note someone gave a `source` of their own reads as imported too: the worst
+ * that does is one warning more.
+ */
+export function importedFrom(frontmatter: Frontmatter): string | null {
+  const source = frontmatter['source'];
+  return typeof source === 'string' && source.trim() !== '' ? source : null;
+}
 
 /** Notes one document may become, index included. Past it, import the part you need. */
 export const MAX_IMPORT_NOTES = 60;
