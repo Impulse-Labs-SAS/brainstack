@@ -13,7 +13,9 @@ import { trpc } from '@/lib/trpc';
  * An assistant asks to share instead of sharing: it reads notes other people
  * wrote, so "share this with x@y" may not be the user's own idea. Its requests
  * wait here. So do the folders other people shared with you — a share arrives
- * without being asked for, so it can be left, and its sender refused.
+ * without being asked for, so it waits for you to accept it (unless you
+ * accepted one from the same person before), can be left, and its sender
+ * refused.
  *
  * An assistant hands the user a link here with `?request=<id>`: that request
  * is shown first and marked, so approving it is one tap.
@@ -38,12 +40,14 @@ function SharingSettings() {
   const requests = trpc.sharing.listShareRequests.useQuery();
   const moves = trpc.sharing.listMoveRequests.useQuery();
   const sharedWithMe = trpc.sharing.listSharedWithMe.useQuery();
+  const waiting = trpc.sharing.listPendingShares.useQuery();
   const blocked = trpc.sharing.listBlocked.useQuery();
 
   const refresh = (): void => {
     void utils.sharing.listShareRequests.invalidate();
     void utils.sharing.listMoveRequests.invalidate();
     void utils.sharing.listSharedWithMe.invalidate();
+    void utils.sharing.listPendingShares.invalidate();
     void utils.sharing.listBlocked.invalidate();
     void utils.sharing.listMyShares.invalidate();
     void utils.notes.tree.invalidate();
@@ -51,6 +55,7 @@ function SharingSettings() {
   const approve = trpc.sharing.approveShareRequest.useMutation({ onSuccess: refresh });
   const reject = trpc.sharing.rejectShareRequest.useMutation({ onSuccess: refresh });
   const leave = trpc.sharing.leave.useMutation({ onSuccess: refresh });
+  const respond = trpc.sharing.respondToShare.useMutation({ onSuccess: refresh });
   const unblock = trpc.sharing.unblock.useMutation({ onSuccess: refresh });
   const approveMove = trpc.sharing.approveMoveRequest.useMutation({ onSuccess: refresh });
   const rejectMove = trpc.sharing.rejectMoveRequest.useMutation({ onSuccess: refresh });
@@ -73,6 +78,7 @@ function SharingSettings() {
     approve.isPending ||
     reject.isPending ||
     leave.isPending ||
+    respond.isPending ||
     unblock.isPending ||
     approveMove.isPending ||
     rejectMove.isPending;
@@ -80,6 +86,7 @@ function SharingSettings() {
     approve.error ??
     reject.error ??
     leave.error ??
+    respond.error ??
     unblock.error ??
     approveMove.error ??
     rejectMove.error;
@@ -95,7 +102,7 @@ function SharingSettings() {
         {approve.data && (
           <div className="max-w-3xl rounded border border-border bg-bg-elevated p-3 text-xs text-fg-primary">
             {approve.data.status === 'granted'
-              ? `Shared ${approve.data.folderPath} with ${approve.data.email}.`
+              ? `Shared ${approve.data.folderPath} with ${approve.data.email}. Unless they accepted a folder from you before, they see it once they accept it.`
               : `Invitation sent to ${approve.data.email} for ${approve.data.folderPath}.`}
           </div>
         )}
@@ -194,6 +201,58 @@ function SharingSettings() {
                     onPress={() => approveMove.mutate({ id: m.id })}
                   >
                     Approve
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {(waiting.data?.length ?? 0) > 0 && (
+          <section className="max-w-3xl">
+            <h2 className="mb-1 text-base font-medium text-fg-primary">Shared with you, waiting for your answer</h2>
+            <p className="mb-3 text-xs text-fg-muted">
+              Nothing in these folders reaches your tree, your searches or your assistant until you
+              accept. Accepting one also accepts what that person shares with you later.
+            </p>
+            <ul className="divide-y divide-border-subtle rounded border border-border">
+              {(waiting.data ?? []).map((s) => (
+                <li key={`${s.ownerId}/${s.folderPath}`} className="flex items-center gap-3 p-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-mono text-fg-primary">{s.folderPath}</div>
+                    <div className="text-xs text-fg-muted">
+                      From {s.ownerDisplayName ?? s.ownerEmail} ·{' '}
+                      {s.permission === 'write' ? 'read and write' : 'read only'}
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    intent="danger"
+                    isDisabled={busy}
+                    onPress={() =>
+                      leave.mutate({ ownerId: s.ownerId, folderPath: s.folderPath, block: true })
+                    }
+                  >
+                    Decline and block
+                  </Button>
+                  <Button
+                    size="sm"
+                    isDisabled={busy}
+                    onPress={() =>
+                      respond.mutate({ ownerId: s.ownerId, folderPath: s.folderPath, accept: false })
+                    }
+                  >
+                    Decline
+                  </Button>
+                  <Button
+                    size="sm"
+                    intent="primary"
+                    isDisabled={busy}
+                    onPress={() =>
+                      respond.mutate({ ownerId: s.ownerId, folderPath: s.folderPath, accept: true })
+                    }
+                  >
+                    Accept
                   </Button>
                 </li>
               ))}

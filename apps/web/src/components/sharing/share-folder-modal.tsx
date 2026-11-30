@@ -252,7 +252,14 @@ export function ShareFolderModal({ folderPath, open, onClose }: Props) {
                     {initials(name)}
                   </span>
                   <span className="grid min-w-0 flex-1">
-                    <span className="truncate text-sm text-fg-primary">{name}</span>
+                    <span className="truncate text-sm text-fg-primary">
+                      {name}
+                      {m.pending && (
+                        <span className="ml-2 font-mono text-[11px] text-fg-muted">
+                          not accepted yet
+                        </span>
+                      )}
+                    </span>
                     {m.displayName && (
                       <span className="truncate font-mono text-[11px] text-fg-muted">
                         {m.email}
