@@ -245,6 +245,13 @@ export interface NoteServiceOptions {
    */
   onNoteWritten?: (write: NoteWrite) => Promise<void>;
   /**
+   * Who is writing right now: the person behind the request, who in a folder
+   * shared for writing is not the owner. Recorded on every note whose content
+   * they write, so a reader can be told whose words a note is. Null, or left
+   * out, outside a request (a command, a test): the owner wrote it.
+   */
+  authorOf?: () => string | null;
+  /**
    * Called with the notes a move within `ownerId`'s vault carried, logical
    * paths, once they have landed. Whatever is kept by a note's path — an
    * `@username` mention — follows it. A failure here is the listener's to log.
@@ -294,6 +301,11 @@ export class NoteService {
 
   constructor(private readonly opts: NoteServiceOptions) {
     this.store = opts.store ?? new PgNoteStore(opts.db);
+  }
+
+  /** Who a write into `ownerId`'s vault is by, as the store records it. */
+  private authorsFor(ownerId: string): string[] {
+    return [this.opts.authorOf?.() ?? ownerId];
   }
 
   private toPhysical(ownerId: string, logical: string): string {
@@ -423,6 +435,23 @@ export class NoteService {
   async get(ownerId: string, path: string): Promise<NoteRowDto> {
     const row = await this.asCaller(ownerId, () => this.store.get(this.toPhysical(ownerId, path)));
     return this.toDto(ownerId, row);
+  }
+
+  /**
+   * Who wrote each of these notes, as recorded: ids in the order they first
+   * wrote, in the order asked. A note that is not there comes back with none,
+   * as does one written before authors were recorded. For telling a reader
+   * whose words a note is — this decides nothing about access.
+   */
+  async authorsOf(wanted: ReadonlyArray<{ ownerId: string; path: string }>): Promise<string[][]> {
+    if (wanted.length === 0) return [];
+    const physical = wanted.map((w) => this.toPhysical(w.ownerId, w.path));
+    const rows = await this.opts.db
+      .select({ path: notes.path, authors: notes.authors })
+      .from(notes)
+      .where(inArray(notes.path, [...new Set(physical)]));
+    const byPath = new Map(rows.map((r) => [r.path, r.authors ?? []]));
+    return physical.map((p) => byPath.get(p) ?? []);
   }
 
   async getMarkdown(ownerId: string, path: string): Promise<string> {
@@ -655,7 +684,7 @@ export class NoteService {
     // the create fails because the note exists, its folders exist already.
     const parent = logical.split('/').slice(0, -1).join('/');
     const [saved, , affectedMocs] = await Promise.all([
-      this.asCaller(ownerId, () => this.store.create(physical, raw, ownerId)),
+      this.asCaller(ownerId, () => this.store.create(physical, raw, ownerId, this.authorsFor(ownerId))),
       parent ? this.ensureFolders(ownerId, parent) : Promise.resolve(),
       this.mocsFor(ownerId, logical),
     ]);
@@ -691,9 +720,15 @@ export class NoteService {
     try {
       const saved = opts.expectedChecksum
         ? await this.asCaller(ownerId, () =>
-            this.store.replaceIfUnchanged(physical, raw, opts.expectedChecksum!, ownerId),
+            this.store.replaceIfUnchanged(
+              physical,
+              raw,
+              opts.expectedChecksum!,
+              ownerId,
+              this.authorsFor(ownerId),
+            ),
           )
-        : await this.store.upsert(physical, raw, ownerId);
+        : await this.store.upsert(physical, raw, ownerId, this.authorsFor(ownerId));
       const updated = this.toLogical(ownerId, saved.path);
       await this.noteWritten({ ownerId, path: updated, before: existing.body, after: saved.body });
       await this.opts.emit?.({ type: 'note.updated', ownerId, path: updated });
@@ -772,7 +807,13 @@ export class NoteService {
     const physical = this.toPhysical(ownerId, plan.path);
     try {
       const saved = await this.asCaller(ownerId, () =>
-        this.store.replaceIfUnchanged(physical, plan.raw, plan.baseChecksum, ownerId),
+        this.store.replaceIfUnchanged(
+          physical,
+          plan.raw,
+          plan.baseChecksum,
+          ownerId,
+          this.authorsFor(ownerId),
+        ),
       );
       const updated = this.toLogical(ownerId, saved.path);
       await this.noteWritten({ ownerId, path: updated, before: plan.baseBody, after: saved.body });
@@ -1267,7 +1308,13 @@ export class NoteService {
     // unresolved one.
     for (const source of sources) {
       const existing = await this.store.get(source);
-      await this.store.upsert(destinationOf(source), toMarkdown(existing), toOwnerId);
+      // Its authors go with it: whoever wrote it still did.
+      await this.store.upsert(
+        destinationOf(source),
+        toMarkdown(existing),
+        toOwnerId,
+        existing.authors,
+      );
       await this.store.remove(source);
     }
 
@@ -1483,6 +1530,7 @@ export class NoteService {
       source,
       toMarkdown({ frontmatter: sourceRow.frontmatter, body: result.body }),
       ownerId,
+      this.authorsFor(ownerId),
     );
     await this.opts.emit?.({
       type: 'note.updated',

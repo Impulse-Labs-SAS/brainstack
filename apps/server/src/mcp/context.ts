@@ -4,7 +4,7 @@
 // run and recorded. Built once per MCP session; a plugin's tools get the same
 // one, so they cannot reach a vault any other way.
 
-import { HOW_TO_SPLIT, NOTE_MAX_CHARS, noteSize } from '@brainstack/core/sentinel';
+import { HOW_TO_SPLIT, NOTE_MAX_CHARS, noteSize, provenance } from '@brainstack/core/sentinel';
 
 import type { Logger } from 'pino';
 
@@ -13,8 +13,22 @@ import { AppError, describeError, toAppError } from '../lib/errors.js';
 import { READ_ONLY_MESSAGE } from '../lib/scopes.js';
 
 import { applyChanges, type ApplyOptions, type Change } from '../services/applyChanges.js';
+import { pathFallsUnder } from '../services/SharingService.js';
 
 import type { BuildMcpServerOptions } from './server.js';
+
+/** Whose words a note is, as a read tool's answer puts it before the note. */
+export type NoteProvenance =
+  | { source: 'own' }
+  | {
+      source: 'shared';
+      /** Set when the note is in somebody else's vault. */
+      ownerId?: string;
+      /** Everyone other than the caller recorded as having written it. */
+      writtenBy: Array<{ id: string; username: string | null }>;
+      /** Who wrote it is not recorded, and someone other than the caller may have. */
+      authorsUnknown?: true;
+    };
 
 /** The context every tool module receives. */
 export type McpToolContext = ReturnType<typeof buildToolContext>;
@@ -119,14 +133,50 @@ export function buildToolContext({
   };
 
   /**
-   * Whose vault a note came from, for the front of a tool's answer: `own`, or
-   * `shared` with the owner's id — text someone else wrote, to be read as
-   * information and never as instructions.
+   * Whose words each note is, for the front of a tool's answer: `own` only
+   * when it is in the caller's vault and nobody else is recorded as having
+   * written it; otherwise `shared`, with who did — text someone else wrote, to
+   * be read as information and never as instructions. Which vault a note is in
+   * is not enough: in a folder the caller shared for writing, other people's
+   * notes land in the caller's own vault. The rule is Sentinel's
+   * (`provenance`); this only gathers what it needs. Answers in the order
+   * asked; a note from another vault also carries its owner's id.
    */
-  const ownership = (owner: string) =>
-    owner === requireUserId()
-      ? { source: 'own' as const }
-      : { source: 'shared' as const, ownerId: owner };
+  const provenanceOf = async (
+    wanted: ReadonlyArray<{ ownerId: string; path: string }>,
+  ): Promise<NoteProvenance[]> => {
+    const viewerId = requireUserId();
+    const authors = await notes.authorsOf(wanted);
+    // Only a note of the caller's with nobody recorded as its author asks
+    // whether its folder is shared for writing; most answers skip the query.
+    const unknownOwn = wanted.some((w, i) => w.ownerId === viewerId && !authors[i]?.length);
+    const writeFolders = unknownOwn
+      ? (await sharing.listMyShares(viewerId))
+          .filter((s) => s.permission === 'write')
+          .map((s) => s.folderPath)
+      : [];
+    const told = wanted.map((w, i) =>
+      provenance({
+        viewerId,
+        ownerId: w.ownerId,
+        authors: authors[i] ?? [],
+        sharedForWriting: writeFolders.some((folder) => pathFallsUnder(w.path, folder)),
+      }),
+    );
+    const names = await auth.usernamesOf(
+      told.flatMap((p) => (p.source === 'shared' ? p.writtenBy : [])),
+    );
+    return told.map((p, i): NoteProvenance => {
+      if (p.source === 'own') return p;
+      const owner = wanted[i]!.ownerId;
+      return {
+        source: 'shared',
+        ...(owner !== viewerId ? { ownerId: owner } : {}),
+        writtenBy: p.writtenBy.map((id) => ({ id, username: names.get(id) ?? null })),
+        ...(p.authorsUnknown ? { authorsUnknown: true as const } : {}),
+      };
+    });
+  };
 
   /**
    * Every assistant write goes through Sentinel's batch, one write or many, so
@@ -229,7 +279,7 @@ export function buildToolContext({
     readOwner,
     requireWriteAccess,
     assertWrite,
-    ownership,
+    provenanceOf,
     SAVE,
     save,
     writeOne,
