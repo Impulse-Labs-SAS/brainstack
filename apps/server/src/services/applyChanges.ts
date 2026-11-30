@@ -40,6 +40,7 @@ import { extractFrontmatter, normalizeRelativePath, type Frontmatter } from '@br
 import {
   ChangePlan,
   fitsNoteLimit,
+  holdPlanDeletes,
   HOW_TO_SPLIT,
   noteSize,
   planReach,
@@ -52,6 +53,7 @@ import {
 import { AppError, describeError, toAppError } from '../lib/errors.js';
 
 import type { NoteService, PlannedEdit } from './NoteService.js';
+import type { DeletedBy } from './trash.js';
 
 /** Changes accepted in one call, at most. */
 export const MAX_CHANGES = 25;
@@ -140,13 +142,21 @@ export interface ApplyOptions {
    * index that links what this one created (`import_document`). Default true.
    */
   linkUnreached?: boolean;
+  /**
+   * True for an assistant's plan: a folder delete, or more deletes than
+   * Sentinel lets through at once, fails its check with APPROVAL_REQUIRED
+   * instead of running (Sentinel's trash.ts says why). People are not held.
+   */
+  holdDeletes?: boolean;
+  /** Who is deleting, for the trash to show. */
+  by?: DeletedBy;
 }
 
 export async function applyChanges(
   notes: NoteService,
   viewerId: string,
   changes: readonly Change[],
-  { onUnexpected, maxChars, mayWrite, linkUnreached = true }: ApplyOptions,
+  { onUnexpected, maxChars, mayWrite, linkUnreached = true, holdDeletes = false, by }: ApplyOptions,
 ): Promise<ChangeReport> {
   if (changes.length > MAX_CHANGES) {
     throw new AppError(
@@ -176,6 +186,13 @@ export async function applyChanges(
       checked.push({ error: failure(err) });
     }
   }
+  if (holdDeletes) {
+    for (const { index, reason } of holdPlanDeletes(changes)) {
+      if ('ok' in checked[index]!) {
+        checked[index] = { error: { code: 'APPROVAL_REQUIRED', message: reason } };
+      }
+    }
+  }
   if (checked.some((c) => 'error' in c)) {
     const results = changes.map((c, i): ChangeResult => {
       const r = checked[i]!;
@@ -200,7 +217,7 @@ export async function applyChanges(
   for (const [i, c] of checked.entries()) {
     const { ok } = c as { ok: Checked };
     try {
-      const done = await write(notes, ok, shifted, maxChars);
+      const done = await write(notes, ok, shifted, maxChars, by);
       results[i] = { ...results[i]!, status: 'done', ...done };
       if (ok.change.action === 'move') {
         for (const m of done.moved ?? []) shifted.add(key(ok.change.owner, m.to));
@@ -378,6 +395,7 @@ async function write(
   { change: c, plan, baseChecksum }: Checked,
   shifted: ReadonlySet<string>,
   maxChars: number | undefined,
+  by: DeletedBy | undefined,
 ): Promise<Partial<ChangeResult>> {
   // A note a move in this plan moved, or whose links it rewrote: what was
   // checked is no longer what is stored, and only this plan changed it.
@@ -405,7 +423,10 @@ async function write(
       // trailing slash the caller typed is not what was deleted.
       return {
         path: normalizeRelativePath(c.path),
-        ...(await notes.remove(c.owner, c.path, { recursive: c.recursive ?? false })),
+        ...(await notes.remove(c.owner, c.path, {
+          recursive: c.recursive ?? false,
+          ...(by ? { by } : {}),
+        })),
       };
     case 'create_folder':
       return { path: await notes.createFolder(c.owner, c.path) };
