@@ -107,8 +107,8 @@ export function mentionReportText(reports: MentionReport[], userId: string): str
 export function shareNoticeText(shares: readonly PendingShare[]): string | null {
   if (shares.length === 0) return null;
   const head =
-    `BrainStack notice: ${shares.length === 1 ? 'a folder was' : `${shares.length} folders were`} ` +
-    'shared with the user and wait for their answer. Until they accept, nothing in them ' +
+    `BrainStack notice: ${shares.length === 1 ? 'a folder was shared with the user and waits' : `${shares.length} folders were shared with the user and wait`} ` +
+    'for their answer. Until they accept, nothing in them ' +
     'reaches any search or read. At the end of your answer, in their language, add one short ' +
     'line per folder: who shared it and its name, and ask whether they accept it. Accept or ' +
     'turn one down with respond_to_share only after the user answers in this conversation, ' +

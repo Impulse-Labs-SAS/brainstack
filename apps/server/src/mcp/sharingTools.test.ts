@@ -1284,7 +1284,7 @@ describe('a folder shared with someone who did not ask for it', () => {
 
     const first = await texts(frodo, 'list_notes');
     const notice = first.slice(1).join('\n');
-    expect(notice).toContain('shared with the user and wait for their answer');
+    expect(notice).toContain('a folder was shared with the user and waits for their answer');
     expect(notice).toContain('respond_to_share');
     const data = JSON.parse(notice.split('\n').find((l) => l.startsWith('['))!) as unknown;
     expect(data).toMatchObject([{ folder: 'Orbit', ownerId: OWNER.id, permission: 'read' }]);
