@@ -299,6 +299,7 @@ describe('apply_changes', () => {
       sharedWithUserId: FRODO.id,
       folderPath: 'orbit',
       grantedBy: OWNER.id,
+      accepted: true,
       permission: 'write',
     });
     const client = await clientFor(FRODO.id);
@@ -388,6 +389,7 @@ describe('every new note stays reachable', () => {
       sharedWithUserId: FRODO.id,
       folderPath: 'orbit/shared',
       grantedBy: OWNER.id,
+      accepted: true,
       permission: 'write',
     });
     const client = await clientFor(FRODO.id);
@@ -566,6 +568,7 @@ describe('the checks the review asked for', () => {
       sharedWithUserId: FRODO.id,
       folderPath: 'orbit',
       grantedBy: OWNER.id,
+      accepted: true,
       permission,
     });
 
@@ -579,6 +582,7 @@ describe('the checks the review asked for', () => {
       sharedWithUserId: FRODO.id,
       folderPath: 'orbit',
       grantedBy: OWNER.id,
+      accepted: true,
       permission: 'write',
     });
     expect((await call(client, 'edit_note', args)).error).toBeUndefined();
@@ -856,6 +860,7 @@ describe('place_note', () => {
       sharedWithUserId: FRODO.id,
       folderPath: 'orbit',
       grantedBy: OWNER.id,
+      accepted: true,
       permission: 'write',
     });
     const client = await clientFor(FRODO.id);
