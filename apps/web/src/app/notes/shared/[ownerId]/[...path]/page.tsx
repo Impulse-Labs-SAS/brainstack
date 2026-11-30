@@ -54,7 +54,8 @@ export default function SharedNotePage() {
 
   const isNote = !!sharedWithMe.data && !isFolder;
   const note = trpc.notes.getForOwner.useQuery(
-    { ownerId, path },
+    // `opened`: this is the note page, so a mention of the reader in it is read.
+    { ownerId, path, opened: true },
     // Refetched on focus: on a shared note, someone else's edit is the
     // expected case, and a clean draft picks it up.
     { enabled: isNote && !!ownerId, placeholderData: keepPreviousData, refetchOnWindowFocus: true },

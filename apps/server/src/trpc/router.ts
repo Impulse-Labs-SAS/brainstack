@@ -210,14 +210,21 @@ export const appRouter = t.router({
   }),
   notes: t.router({
     get: protectedProcedure
-      .input(z.object({ path: field().min(1), ownerId: OwnerInput }))
+      .input(
+        z.object({
+          path: field().min(1),
+          ownerId: OwnerInput,
+          /** The note page, not a peek or a preview: a mention of the caller in it is read. */
+          opened: z.boolean().optional(),
+        }),
+      )
       .query(async ({ ctx, input }) =>
         wrap(async () => {
           const owner = ownerOf(ctx, input.ownerId);
           await ctx.sharing.assertCanRead(ctx.user.id, owner, input.path);
           const note = await ctx.notes.get(owner, input.path);
           // Opened by a person: whatever mentioned them in it has been read.
-          await ctx.mentions?.markRead(ctx.user.id, owner, [note.path]);
+          if (input.opened) await ctx.mentions?.markRead(ctx.user.id, owner, [note.path]);
           // The editor's size meter: the length an assistant may write a note to.
           return { ...withMarkdown(note), maxChars: NOTE_MAX_CHARS };
         }),
@@ -534,12 +541,20 @@ export const appRouter = t.router({
       .query(({ ctx, input }) => ctx.notes.listFacets(ctx.user.id, input?.key)),
     tags: protectedProcedure.query(({ ctx }) => ctx.notes.listTags(ctx.user.id)),
     getForOwner: protectedProcedure
-      .input(z.object({ ownerId: field().min(1), path: field().min(1) }))
+      .input(
+        z.object({
+          ownerId: field().min(1),
+          path: field().min(1),
+          /** As in `get`: the note page, so a mention of the caller in it is read. */
+          opened: z.boolean().optional(),
+        }),
+      )
       .query(async ({ ctx, input }) =>
-        wrap(async () => ({
-          ...withMarkdown(await ctx.crossOwner.getNote(ctx.user.id, input.ownerId, input.path)),
-          maxChars: NOTE_MAX_CHARS,
-        })),
+        wrap(async () => {
+          const note = await ctx.crossOwner.getNote(ctx.user.id, input.ownerId, input.path);
+          if (input.opened) await ctx.mentions?.markRead(ctx.user.id, input.ownerId, [note.path]);
+          return { ...withMarkdown(note), maxChars: NOTE_MAX_CHARS };
+        }),
       ),
     treeForOwner: protectedProcedure
       .input(

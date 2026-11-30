@@ -60,7 +60,8 @@ export default function NotePage() {
   );
 
   const note = trpc.notes.get.useQuery(
-    { path },
+    // `opened`: this is the note page, so a mention of the reader in it is read.
+    { path, opened: true },
     // Refetched on focus, unlike the app's default: coming back to a tab is
     // when someone else's edit is most likely waiting, and a clean draft
     // picks it up (see the resync below).

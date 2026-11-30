@@ -470,12 +470,19 @@ describe('mentions', () => {
       ]);
       // Opening something else does not count.
       await trpc('notes.create', { path: 'orbit/otra.md', content: 'nada' }, ana.cookie);
-      await trpcQuery('notes.get', { path: 'orbit/otra.md', ownerId: ana.id }, pablo.cookie);
+      await trpcQuery(
+        'notes.get',
+        { path: 'orbit/otra.md', ownerId: ana.id, opened: true },
+        pablo.cookie,
+      );
+      // Nor a peek at it from a link or the graph, which reads it without opening it.
+      await trpcQuery('notes.get', { path: 'orbit/aviso.md', ownerId: ana.id }, pablo.cookie);
       expect((await sentBy(ana.key)).sent[0]!.readAt).toBeNull();
 
+      // The shared note page reads it through getForOwner.
       const opened = await trpcQuery(
-        'notes.get',
-        { path: 'orbit/aviso.md', ownerId: ana.id },
+        'notes.getForOwner',
+        { path: 'orbit/aviso.md', ownerId: ana.id, opened: true },
         pablo.cookie,
       );
       expect(opened.status).toBe(200);
@@ -541,8 +548,12 @@ describe('mentions', () => {
       });
       const eve = await person('eve@x.test');
       await trpc('notes.create', { path: 'orbit/aviso.md', content: '@pablo hola' }, ana.cookie);
-      await trpcQuery('notes.get', { path: 'orbit/aviso.md' }, ana.cookie);
-      await trpcQuery('notes.get', { path: 'orbit/aviso.md', ownerId: ana.id }, eve.cookie);
+      await trpcQuery('notes.get', { path: 'orbit/aviso.md', opened: true }, ana.cookie);
+      await trpcQuery(
+        'notes.getForOwner',
+        { path: 'orbit/aviso.md', ownerId: ana.id, opened: true },
+        eve.cookie,
+      );
       expect((await sentBy(ana.key)).sent[0]!.readAt).toBeNull();
     });
 
