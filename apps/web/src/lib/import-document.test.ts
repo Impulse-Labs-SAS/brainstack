@@ -7,6 +7,7 @@ import {
   documentProblem,
   looksScanned,
   pdfToMarkdown,
+  seenOnPage,
   type HtmlNode,
   type PdfRun,
 } from './import-document';
@@ -123,5 +124,33 @@ describe('looksScanned', () => {
   it('flags a PDF whose pages hold almost no text, like a scan with a typed cover', () => {
     expect(looksScanned({ markdown: text, pages: 10 })).toBe(true);
     expect(looksScanned({ markdown: text, pages: 1 })).toBe(false);
+  });
+});
+
+describe('seenOnPage', () => {
+  // A US Letter page, in points.
+  const page = [0, 0, 612, 792] as const;
+  const run = { x: 72, y: 700, width: 200, size: 11 };
+
+  it('keeps text a reader sees on the page', () => {
+    expect(seenOnPage(run, page)).toBe(true);
+    // A footer whose baseline sits a little under the bottom edge still shows.
+    expect(seenOnPage({ ...run, y: -3 }, page)).toBe(true);
+  });
+
+  it('leaves out text placed off the page', () => {
+    expect(seenOnPage({ ...run, x: 700 }, page)).toBe(false);
+    expect(seenOnPage({ ...run, x: -500 }, page)).toBe(false);
+    expect(seenOnPage({ ...run, y: 900 }, page)).toBe(false);
+    expect(seenOnPage({ ...run, y: -40 }, page)).toBe(false);
+  });
+
+  it('leaves out text too small for anyone to read', () => {
+    expect(seenOnPage({ ...run, size: 0.2 }, page)).toBe(false);
+  });
+
+  it('measures against the page box, which need not start at zero', () => {
+    expect(seenOnPage({ ...run, x: 30 }, [50, 0, 662, 792])).toBe(true);
+    expect(seenOnPage({ ...run, x: -200 }, [50, 0, 662, 792])).toBe(false);
   });
 });
