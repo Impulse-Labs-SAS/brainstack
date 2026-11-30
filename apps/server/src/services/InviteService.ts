@@ -230,6 +230,8 @@ export class InviteService {
       // What the owner chose when inviting, not what the default happens to be
       // by the time it is accepted.
       permission: row.permission,
+      // Opening the invitation is the recipient taking it: nothing to ask.
+      accepted: true,
     });
 
     // An email invite is spent here. A link invite records who used it last and
