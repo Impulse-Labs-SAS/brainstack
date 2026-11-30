@@ -65,7 +65,10 @@ describe('trash', () => {
     expect(await notes.listTrash(USER)).toMatchObject([
       { path: 'Atlas', isFolder: true, noteCount: 2 },
     ]);
-    expect(await notes.trashContents(USER, gone.trashId!)).toEqual(['Atlas/a.md', 'Atlas/deep/b.md']);
+    expect(await notes.trashContents(USER, gone.trashId!)).toEqual([
+      'Atlas/a.md',
+      'Atlas/deep/b.md',
+    ]);
 
     await notes.restoreFromTrash(USER, gone.trashId!);
     expect(await notes.hasNote(USER, 'Atlas/a.md')).toBe(true);

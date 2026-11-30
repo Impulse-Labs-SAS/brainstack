@@ -139,7 +139,11 @@ export class Trash {
     return {
       ...toEntry(row),
       folders: row.folders ?? [],
-      notes: notes.map((n) => ({ ...n, createdAt: Number(n.createdAt), updatedAt: Number(n.updatedAt) })),
+      notes: notes.map((n) => ({
+        ...n,
+        createdAt: Number(n.createdAt),
+        updatedAt: Number(n.updatedAt),
+      })),
     };
   }
 
