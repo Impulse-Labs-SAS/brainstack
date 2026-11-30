@@ -586,6 +586,18 @@ const mentionDelivery: PgMigration = {
   ],
 };
 
+/**
+ * When the mentioned person opened the note, for whoever wrote the mention.
+ * Mentions already here start unread: nobody recorded whether they were.
+ */
+const mentionRead: PgMigration = {
+  name: '0018_pg_mention_read',
+  statements: [
+    `ALTER TABLE user_mentions ADD COLUMN IF NOT EXISTS read_at BIGINT`,
+    `CREATE INDEX IF NOT EXISTS idx_user_mentions_author ON user_mentions (author_id, created_at)`,
+  ],
+};
+
 export const pgMigrations: readonly PgMigration[] = [
   init,
   graphAndAuth,
@@ -604,4 +616,5 @@ export const pgMigrations: readonly PgMigration[] = [
   loginChallenges,
   userMentions,
   mentionDelivery,
+  mentionRead,
 ];

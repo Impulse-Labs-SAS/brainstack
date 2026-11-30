@@ -2,7 +2,7 @@
 // router; MCP clients go through the dedicated MCP transports. Both share the
 // same underlying services, so behaviour stays consistent.
 
-import { serializeNote, type Frontmatter } from '@brainstack/core';
+import { normalizeNoteKey, serializeNote, type Frontmatter } from '@brainstack/core';
 import { DEFAULT_IMPORT_FOLDER, NOTE_MAX_CHARS } from '@brainstack/core/sentinel';
 import { TRPCError, initTRPC, type AnyTRPCRouter } from '@trpc/server';
 import superjson from 'superjson';
@@ -215,11 +215,11 @@ export const appRouter = t.router({
         wrap(async () => {
           const owner = ownerOf(ctx, input.ownerId);
           await ctx.sharing.assertCanRead(ctx.user.id, owner, input.path);
+          const note = await ctx.notes.get(owner, input.path);
+          // Opened by a person: whatever mentioned them in it has been read.
+          await ctx.mentions?.markRead(ctx.user.id, owner, [note.path]);
           // The editor's size meter: the length an assistant may write a note to.
-          return {
-            ...withMarkdown(await ctx.notes.get(owner, input.path)),
-            maxChars: NOTE_MAX_CHARS,
-          };
+          return { ...withMarkdown(note), maxChars: NOTE_MAX_CHARS };
         }),
       ),
     list: protectedProcedure
@@ -861,6 +861,32 @@ export const appRouter = t.router({
         const readers = await ctx.sharing.readersOf(owner, input.path);
         return mentionsOf(ctx).people(readers.filter((id) => id !== ctx.user.id));
       }),
+    /**
+     * The mentions the caller wrote in a note, with whether each was read.
+     * Only their own: being able to read the note does not show who else
+     * mentioned whom in it, or who has opened it.
+     */
+    sentIn: protectedProcedure
+      .input(z.object({ path: field().min(1), ownerId: OwnerInput }))
+      .query(async ({ ctx, input }) =>
+        wrap(async () => {
+          const owner = ownerOf(ctx, input.ownerId);
+          await ctx.sharing.assertCanRead(ctx.user.id, owner, input.path);
+          const sent = await mentionsOf(ctx).sent(ctx.user.id, {
+            ownerId: owner,
+            path: normalizeNoteKey(input.path),
+          });
+          // Newest per person: mentioning someone twice is one question, "did they read it".
+          const byPerson = new Map<string, (typeof sent)[number]>();
+          for (const m of sent) if (!byPerson.has(m.to.id)) byPerson.set(m.to.id, m);
+          return [...byPerson.values()].map((m) => ({
+            username: m.to.username,
+            displayName: m.to.displayName,
+            mentionedAt: m.createdAt,
+            readAt: m.readAt,
+          }));
+        }),
+      ),
   }),
 });
 

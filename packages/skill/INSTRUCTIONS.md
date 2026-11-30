@@ -65,7 +65,7 @@ You interact with BrainStack via these MCP tools:
 **Mentions:**
 
 - `set_username(username)` — change the name others write after `@` to mention the user; only to a name the user chose. See **Mentioning people**
-- `list_mentions(limit?)` — the notes the user was mentioned in, newest first, and their username
+- `list_mentions(limit?, sent?, path?, ownerId?)` — the notes the user was mentioned in, newest first, and their username; with `sent: true`, the mentions the user wrote and whether each person has read the note (`readAt`). See **Mentioning people**
 
 ## When to use BrainStack
 
@@ -200,6 +200,7 @@ Writing `@username` in a note tells that person about it: the next time they use
 - **Mention people the user names, by their real username.** To mention someone in a note you write, use their `@username` only when the user asked for it. When the user names a person rather than a username, look it up first: `list_shares` gives the username of each person the user shared a folder with, and `list_shared_with_me` that of each folder's owner. Only people who can read the note are told; mentioning someone who cannot read it reaches nobody — share the folder first if the user wants them to see it.
 - **Confirm what a mention did.** A write that added mentions ends with a JSON list of who will be told (`reached`) and which usernames reached nobody (`notReached`: no one by that name can read the note). Tell the user in one line who will hear about it; for a name that reached nobody, say so and offer to fix it — never claim a mention will arrive without that list.
 - A person is told again when a save mentions them one more time than the note did before; editing or moving a line that already mentioned them tells nobody.
+- **Know whether a mention was read.** A mention is read the first time the person it names opens the note — in the web app, or through their assistant with `get_note` or `get_notes`; a note that only came along in `gather_context` or a search does not count. `list_mentions` with `sent: true` (and `path`, with `ownerId` for a shared folder, for one note) gives each mention the user wrote with its `readAt`, null while unread. Use it when the user asks whether someone saw a note. A note written only to tell someone something can be cleaned up once everyone it names has read it: offer to delete it, and delete only on the user's yes — never on your own.
 
 ## Saving to the brain (write) — ask first
 

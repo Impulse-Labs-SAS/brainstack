@@ -12,6 +12,7 @@ import { DeleteDialog, type DeleteTarget } from '@/components/file-tree/delete-d
 import { NoteEditor } from '@/components/editor/note-editor';
 import { MarkdownPreview } from '@/components/editor/markdown-preview';
 import { ConnectionsPanel, type MentionDirection } from '@/components/ecosystem/connections-panel';
+import { MentionReads } from '@/components/note/mention-reads';
 import { NoteHeader, type NoteMenuItem } from '@/components/note/note-header';
 import { ShareFolderModal } from '@/components/sharing/share-folder-modal';
 import { PromptModal } from '@/components/ui/prompt-modal';
@@ -19,6 +20,7 @@ import { cn } from '@/lib/utils';
 import { trpc } from '@/lib/trpc';
 import { extractOutline, type OutlineHeading } from '@/lib/outline';
 import { readFlag, writeFlag } from '@/lib/local-flag';
+import { relativeTime } from '@/lib/relative-time';
 import { noteSize, stripFrontmatter } from '@/lib/note-size';
 import { forgetRecent, pushRecent } from '@/lib/recent-notes';
 import { usePersistedViewMode } from '@/lib/use-view-mode';
@@ -39,27 +41,6 @@ const CONNECTIONS_KEY = 'brainstack:connections-open';
 const WIDE = '(min-width: 1280px)';
 
 const noteRoute = (path: string) => `/notes/${encodePath(path.replace(/\.md$/i, ''))}`;
-
-/** "2 days ago", in the reader's language. */
-function relativeTime(ms: number): string {
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-  const steps: Array<[Intl.RelativeTimeFormatUnit, number]> = [
-    ['second', 60],
-    ['minute', 60],
-    ['hour', 24],
-    ['day', 30],
-    ['month', 12],
-    ['year', Infinity],
-  ];
-  let value = (ms - Date.now()) / 1000;
-  for (const [unit, size] of steps) {
-    if (Math.abs(value) < size) {
-      return unit === 'second' ? 'just now' : rtf.format(Math.round(value), unit);
-    }
-    value /= size;
-  }
-  return '';
-}
 
 export default function NotePage() {
   const router = useRouter();
@@ -590,6 +571,7 @@ export default function NotePage() {
           menu={menu}
           mod={mod}
         />
+        <MentionReads path={path} />
         {conflict && (
           <div
             role="alert"

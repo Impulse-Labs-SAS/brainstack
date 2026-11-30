@@ -19,6 +19,14 @@
 // mention no assistant was handed within the hour goes out by email, where
 // the instance can send one, on the next run of whatever calls
 // `emailUnheard`: every ten minutes on a long-lived server, every six hours on Netlify.
+//
+// Reading is not the same as being told. A mention is read the first time the
+// mentioned person opens its note — in the web app, or through their
+// assistant's `get_note` / `get_notes`; a note that only came along in a
+// search or a `gather_context` does not count. Whoever wrote the mention can
+// see when it was read (`sent`), so a notice left for someone can be cleaned
+// up once it has done its job — by its author, who is asked first, never on
+// its own.
 
 import {
   addedHandleMentions,
@@ -27,7 +35,7 @@ import {
   USERNAME_RULES,
 } from '@brainstack/core/sentinel';
 import { pgSchema, type PgDb } from '@brainstack/core/pg';
-import { and, desc, eq, gte, inArray, isNull, lt, lte, ne, or } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import type { Logger } from 'pino';
 
@@ -70,6 +78,8 @@ export interface Mention {
   snippet: string;
   createdAt: number;
   deliveredAt: number | null;
+  /** The first time the mentioned person opened the note; null until then. */
+  readAt: number | null;
   /** Answers that have carried it so far. */
   noticeCount: number;
   /** Who wrote it, as others see them. Null once their account is gone. */
@@ -80,6 +90,18 @@ export interface PersonRef {
   userId: string;
   username: string;
   displayName: string | null;
+}
+
+/** A mention the user wrote, and whether the person it named has read it. */
+export interface SentMention {
+  id: string;
+  ownerId: string;
+  path: string;
+  snippet: string;
+  createdAt: number;
+  readAt: number | null;
+  /** Who was mentioned. */
+  to: { id: string; username: string | null; displayName: string | null };
 }
 
 /** What became of the mentions one write added, as its writer's assistant hears it. */
@@ -371,6 +393,97 @@ export class MentionService {
     return readable;
   }
 
+  // -- Reading ---------------------------------------------------------------
+
+  /**
+   * `readerId` opened `path` in `ownerId`'s vault: every mention of them in
+   * that note is read, and seen, so it is neither handed on again nor emailed.
+   * Called by whatever showed them the note, once it has been allowed to;
+   * logs and swallows its own failures, since the note was shown either way.
+   */
+  async markRead(readerId: string, ownerId: string, paths: readonly string[]): Promise<void> {
+    if (paths.length === 0) return;
+    const at = this.now();
+    try {
+      await this.opts.db
+        .update(userMentions)
+        .set({ readAt: at, seenAt: sql`COALESCE(${userMentions.seenAt}, ${at})` })
+        .where(
+          and(
+            eq(userMentions.userId, readerId),
+            eq(userMentions.ownerId, ownerId),
+            inArray(userMentions.path, [...new Set(paths)]),
+            isNull(userMentions.readAt),
+          ),
+        );
+    } catch (err) {
+      this.opts.logger.error({ err }, 'marking @mentions read failed');
+    }
+  }
+
+  /**
+   * The mentions the user wrote, newest first, with whether each was read.
+   * Narrowed to one note with `path` (and `ownerId`, for a shared folder).
+   * Theirs to see whatever has happened to the note since: they wrote it.
+   */
+  async sent(
+    authorId: string,
+    opts: { ownerId?: string; path?: string; limit?: number } = {},
+  ): Promise<SentMention[]> {
+    const rows = await this.opts.db
+      .select({
+        id: userMentions.id,
+        ownerId: userMentions.ownerId,
+        path: userMentions.path,
+        snippet: userMentions.snippet,
+        createdAt: userMentions.createdAt,
+        readAt: userMentions.readAt,
+        to: { id: users.id, username: users.username, displayName: users.displayName },
+      })
+      .from(userMentions)
+      .innerJoin(users, eq(users.id, userMentions.userId))
+      .where(
+        and(
+          eq(userMentions.authorId, authorId),
+          opts.path !== undefined
+            ? and(
+                eq(userMentions.ownerId, opts.ownerId ?? authorId),
+                eq(userMentions.path, opts.path),
+              )
+            : undefined,
+        ),
+      )
+      .orderBy(desc(userMentions.createdAt))
+      .limit(opts.limit ?? 50);
+    return rows.map((r) => ({
+      ...r,
+      createdAt: Number(r.createdAt),
+      readAt: r.readAt === null ? null : Number(r.readAt),
+    }));
+  }
+
+  /**
+   * Notes moved within `ownerId`'s vault: their mentions follow them, so the
+   * person can still read them there and the note still counts as read when
+   * they open it at its new path. Logs and swallows its own failures.
+   */
+  async notesMoved(
+    ownerId: string,
+    moved: ReadonlyArray<{ from: string; to: string }>,
+  ): Promise<void> {
+    try {
+      for (const { from, to } of moved) {
+        if (from === to) continue;
+        await this.opts.db
+          .update(userMentions)
+          .set({ path: to })
+          .where(and(eq(userMentions.ownerId, ownerId), eq(userMentions.path, from)));
+      }
+    } catch (err) {
+      this.opts.logger.error({ err }, 'moving @mentions with their notes failed');
+    }
+  }
+
   // -- Email -------------------------------------------------------------------
 
   /**
@@ -460,6 +573,7 @@ export class MentionService {
         snippet: userMentions.snippet,
         createdAt: userMentions.createdAt,
         deliveredAt: userMentions.deliveredAt,
+        readAt: userMentions.readAt,
         noticeCount: userMentions.noticeCount,
         author,
       })
@@ -487,6 +601,7 @@ export class MentionService {
       ...r,
       createdAt: Number(r.createdAt),
       deliveredAt: r.deliveredAt === null ? null : Number(r.deliveredAt),
+      readAt: r.readAt === null ? null : Number(r.readAt),
       author: r.author?.id ? r.author : null,
     }));
   }

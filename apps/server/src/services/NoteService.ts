@@ -245,6 +245,15 @@ export interface NoteServiceOptions {
    */
   onNoteWritten?: (write: NoteWrite) => Promise<void>;
   /**
+   * Called with the notes a move within `ownerId`'s vault carried, logical
+   * paths, once they have landed. Whatever is kept by a note's path — an
+   * `@username` mention — follows it. A failure here is the listener's to log.
+   */
+  onNotesMoved?: (
+    ownerId: string,
+    moved: ReadonlyArray<{ from: string; to: string }>,
+  ) => Promise<void>;
+  /**
    * Told about every note written, moved or deleted and every folder created,
    * once it has landed. Unlike the two above it changes nothing that follows:
    * it is for whoever wants to know. See `events.ts`.
@@ -926,6 +935,7 @@ export class NoteService {
   async move(ownerId: string, fromPath: string, toPath: string): Promise<MoveResult> {
     const result = await this.moveWithin(ownerId, fromPath, toPath);
     if (result.moved.length > 0) {
+      await this.opts.onNotesMoved?.(ownerId, result.moved);
       await this.opts.emit?.({
         type: 'note.moved',
         ownerId,

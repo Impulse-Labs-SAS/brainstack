@@ -78,7 +78,7 @@ export function buildServices(opts: BuildServicesOptions): Services {
     logger: opts.logger,
     // Read lazily: `notes` is built below. A note that is gone can be read by
     // nobody, so a mention of it is never passed on.
-    canRead: async (userId, ownerId, path) =>
+    canRead: async (userId, ownerId, path): Promise<boolean> =>
       (await sharing.canRead(userId, ownerId, path)) && (await notes.hasNote(ownerId, path)),
     // A mention no assistant passed on goes out by email, linking to the note.
     email: emailSender,
@@ -99,6 +99,9 @@ export function buildServices(opts: BuildServicesOptions): Services {
     onNoteWritten: async (write) => {
       const report = await mentions.recordWrite(write, currentActorId());
       if (report) reportMentions(report);
+    },
+    onNotesMoved: async (ownerId, moved): Promise<void> => {
+      await mentions.notesMoved(ownerId, moved);
     },
     ...emit,
   });
