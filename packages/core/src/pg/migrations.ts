@@ -569,6 +569,23 @@ const userMentions: PgMigration = {
   ],
 };
 
+/**
+ * A mention is handed to the assistant again until the person sees it, and
+ * emailed when no assistant was handed it in time. Mentions already handed
+ * over count as handed once, so they are repeated like any other.
+ */
+const mentionDelivery: PgMigration = {
+  name: '0017_pg_mention_delivery',
+  statements: [
+    `ALTER TABLE user_mentions ADD COLUMN IF NOT EXISTS notice_count INTEGER DEFAULT 0 NOT NULL`,
+    `ALTER TABLE user_mentions ADD COLUMN IF NOT EXISTS noticed_at BIGINT`,
+    `ALTER TABLE user_mentions ADD COLUMN IF NOT EXISTS seen_at BIGINT`,
+    `ALTER TABLE user_mentions ADD COLUMN IF NOT EXISTS emailed_at BIGINT`,
+    `UPDATE user_mentions SET notice_count = 1, noticed_at = delivered_at
+       WHERE delivered_at IS NOT NULL AND notice_count = 0`,
+  ],
+};
+
 export const pgMigrations: readonly PgMigration[] = [
   init,
   graphAndAuth,
@@ -586,4 +603,5 @@ export const pgMigrations: readonly PgMigration[] = [
   lowercaseInviteEmails,
   loginChallenges,
   userMentions,
+  mentionDelivery,
 ];

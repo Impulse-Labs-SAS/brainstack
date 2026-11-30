@@ -640,7 +640,19 @@ export const userMentions = pgTable(
     path: text('path').notNull(),
     snippet: text('snippet').notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    /** The first time an assistant was handed it. */
     deliveredAt: bigint('delivered_at', { mode: 'number' }),
+    /**
+     * How many answers have carried it, and when the last one did. Being handed
+     * a notice is not the same as passing it on, so it is handed again, spaced
+     * out, until the person asks for their mentions or the count runs out.
+     */
+    noticeCount: integer('notice_count').notNull().default(0),
+    noticedAt: bigint('noticed_at', { mode: 'number' }),
+    /** When the person asked for their mentions with it among them. */
+    seenAt: bigint('seen_at', { mode: 'number' }),
+    /** When it went out by email, because no assistant had been handed it in time. */
+    emailedAt: bigint('emailed_at', { mode: 'number' }),
   },
   (t) => ({
     userIdx: index('idx_user_mentions_user').on(t.userId, t.createdAt),

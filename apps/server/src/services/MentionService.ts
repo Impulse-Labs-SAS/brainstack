@@ -12,7 +12,12 @@
 //
 // There is no live channel. A mention waits here until the mentioned person
 // next uses their assistant: every MCP answer carries what is pending (see
-// `mcp/notices.ts`) and stamps it delivered.
+// `mcp/notices.ts`). Being handed a notice is not passing it on — an assistant
+// busy with something else can leave it out — so it is handed again, spaced
+// out, a few times, until the person asks for their mentions. And someone
+// whose assistant never calls BrainStack would never hear at all, so a
+// mention no assistant was handed within the hour goes out by email, where
+// the instance can send one.
 
 import {
   addedHandleMentions,
@@ -21,12 +26,13 @@ import {
   USERNAME_RULES,
 } from '@brainstack/core/sentinel';
 import { pgSchema, type PgDb } from '@brainstack/core/pg';
-import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lt, lte, ne, or } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import type { Logger } from 'pino';
 
 import { AppError } from '../lib/errors.js';
 
+import type { EmailSender } from './EmailSender.js';
 import type { NoteWrite } from './NoteService.js';
 
 const { users, userMentions } = pgSchema;
@@ -35,12 +41,24 @@ const { users, userMentions } = pgSchema;
 export const MAX_MENTIONS_PER_NOTICE = 10;
 /** People one save may notify. Past it the rest are ignored, not queued. */
 export const MAX_MENTIONS_PER_WRITE = 20;
+/** Answers that carry one mention, at most, before it is left to `list_mentions`. */
+export const MAX_NOTICES_PER_MENTION = 3;
+/** How long a mention handed over waits before it is handed again. */
+export const NOTICE_REPEAT_MS = 30 * 60 * 1000;
+/** A mention no assistant was handed in this long goes out by email. */
+export const EMAIL_AFTER_MS = 60 * 60 * 1000;
+/** Older than this, a mention is not emailed: news that late is noise. */
+export const EMAIL_WITHIN_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface MentionServiceOptions {
   db: PgDb;
   logger: Logger;
   /** Whether `userId` may read `path` in `ownerId`'s vault. */
   canRead: (userId: string, ownerId: string, path: string) => Promise<boolean>;
+  /** Without one, mentions are only ever passed on by the person's assistant. */
+  email?: EmailSender | null;
+  /** Where the web app lives, for the link in a mention email. */
+  appOrigin?: string;
   now?: () => number;
 }
 
@@ -51,6 +69,8 @@ export interface Mention {
   snippet: string;
   createdAt: number;
   deliveredAt: number | null;
+  /** Answers that have carried it so far. */
+  noticeCount: number;
   /** Who wrote it, as others see them. Null once their account is gone. */
   author: { id: string; username: string | null; displayName: string | null } | null;
 }
@@ -268,9 +288,11 @@ export class MentionService {
   // -- Delivery --------------------------------------------------------------
 
   /**
-   * What the user's assistant should pass on now: mentions not yet delivered,
-   * oldest first, stamped delivered as they are handed over; and, once, the
-   * username they were given.
+   * What the user's assistant should pass on now, oldest first: mentions they
+   * have not seen, handed over fewer than `MAX_NOTICES_PER_MENTION` times and
+   * not in the last `NOTICE_REPEAT_MS`; and, once, the username they were
+   * given. What is handed over is stamped, so the next answers stay quiet
+   * until it is due again.
    */
   async takeNotices(userId: string): Promise<MentionNotices> {
     const at = this.now();
@@ -288,37 +310,41 @@ export class MentionService {
     }
 
     const pending = await this.list(userId, {
-      pendingOnly: true,
+      due: at,
       limit: MAX_MENTIONS_PER_NOTICE,
       oldestFirst: true,
     });
     // Asked again now: a folder unshared since the mention was written takes
-    // its note out of reach, and the line quoted from it with it. Those are
-    // stamped too, so they stop being asked about, and never shown.
-    const readable = [];
+    // its note out of reach. Those are used up at once, so they stop being
+    // asked about, and never shown.
+    const readable: Mention[] = [];
+    const gone: string[] = [];
     for (const m of pending) {
       if (await this.opts.canRead(userId, m.ownerId, m.path)) readable.push(m);
+      else gone.push(m.id);
     }
-    if (pending.length > 0) {
+    for (const m of readable) {
       await this.opts.db
         .update(userMentions)
-        .set({ deliveredAt: at })
-        .where(
-          and(
-            eq(userMentions.userId, userId),
-            inArray(
-              userMentions.id,
-              pending.map((m) => m.id),
-            ),
-          ),
-        );
+        .set({ deliveredAt: m.deliveredAt ?? at, noticedAt: at, noticeCount: m.noticeCount + 1 })
+        .where(and(eq(userMentions.userId, userId), eq(userMentions.id, m.id)));
     }
-    return { mentions: readable.map((m) => ({ ...m, deliveredAt: at })), newUsername };
+    if (gone.length > 0) {
+      await this.opts.db
+        .update(userMentions)
+        .set({ deliveredAt: at, noticedAt: at, noticeCount: MAX_NOTICES_PER_MENTION })
+        .where(and(eq(userMentions.userId, userId), inArray(userMentions.id, gone)));
+    }
+    return {
+      mentions: readable.map((m) => ({ ...m, deliveredAt: m.deliveredAt ?? at })),
+      newUsername,
+    };
   }
 
   /**
-   * The user's latest mentions, delivered or not, newest first — only those
-   * whose note they may still read. Reading them delivers nothing.
+   * The user's latest mentions, newest first — only those whose note they may
+   * still read. They asked to see them, so these are seen: no assistant hands
+   * them on again and none goes out by email.
    */
   async recent(userId: string, limit = 20): Promise<Mention[]> {
     const rows = await this.list(userId, { limit });
@@ -326,13 +352,99 @@ export class MentionService {
     for (const m of rows) {
       if (await this.opts.canRead(userId, m.ownerId, m.path)) readable.push(m);
     }
+    if (readable.length > 0) {
+      await this.opts.db
+        .update(userMentions)
+        .set({ seenAt: this.now() })
+        .where(
+          and(
+            eq(userMentions.userId, userId),
+            isNull(userMentions.seenAt),
+            inArray(
+              userMentions.id,
+              readable.map((m) => m.id),
+            ),
+          ),
+        );
+    }
     return readable;
+  }
+
+  // -- Email -------------------------------------------------------------------
+
+  /**
+   * Email the mentions that no assistant was handed within `EMAIL_AFTER_MS`:
+   * one message per person, listing them. Each is claimed before it is sent,
+   * so two runs at once cannot both send it; one that fails to send is
+   * released and tried on the next run. Does nothing without an email sender.
+   * Logs and never throws. Returns how many mentions went out.
+   */
+  async emailUnheard(): Promise<number> {
+    const sender = this.opts.email;
+    if (!sender) return 0;
+    const at = this.now();
+    let sent = 0;
+    try {
+      const claimed = await this.opts.db
+        .update(userMentions)
+        .set({ emailedAt: at })
+        .where(
+          and(
+            isNull(userMentions.emailedAt),
+            isNull(userMentions.seenAt),
+            isNull(userMentions.deliveredAt),
+            lte(userMentions.createdAt, at - EMAIL_AFTER_MS),
+            gte(userMentions.createdAt, at - EMAIL_WITHIN_MS),
+          ),
+        )
+        .returning({ id: userMentions.id, userId: userMentions.userId });
+      const byUser = new Map<string, string[]>();
+      for (const c of claimed) byUser.set(c.userId, [...(byUser.get(c.userId) ?? []), c.id]);
+
+      for (const [userId, ids] of byUser) {
+        try {
+          sent += await this.emailOne(sender, userId, ids);
+        } catch (err) {
+          this.opts.logger.error({ err }, 'emailing mentions failed; will try again');
+          await this.opts.db
+            .update(userMentions)
+            .set({ emailedAt: null })
+            .where(inArray(userMentions.id, ids));
+        }
+      }
+    } catch (err) {
+      this.opts.logger.error({ err }, 'reading mentions to email failed');
+    }
+    return sent;
+  }
+
+  private async emailOne(sender: EmailSender, userId: string, ids: string[]): Promise<number> {
+    const [user] = await this.opts.db
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    if (!user?.email) return 0;
+    const rows = (await this.list(userId, { ids, limit: ids.length })).reverse();
+    const readable = [];
+    for (const m of rows) {
+      if (await this.opts.canRead(userId, m.ownerId, m.path)) readable.push(m);
+    }
+    if (readable.length === 0) return 0;
+    await sender.send({ to: user.email, ...mentionEmail(readable, userId, this.opts.appOrigin) });
+    return readable.length;
   }
 
   /** The user's mentions, newest first unless asked otherwise. Unchecked. */
   private async list(
     userId: string,
-    opts: { pendingOnly?: boolean; limit?: number; oldestFirst?: boolean } = {},
+    opts: {
+      /** Only those due to be handed over at this time. */
+      due?: number;
+      ids?: string[];
+      limit?: number;
+      oldestFirst?: boolean;
+    } = {},
   ): Promise<Mention[]> {
     const author = {
       id: users.id,
@@ -347,6 +459,7 @@ export class MentionService {
         snippet: userMentions.snippet,
         createdAt: userMentions.createdAt,
         deliveredAt: userMentions.deliveredAt,
+        noticeCount: userMentions.noticeCount,
         author,
       })
       .from(userMentions)
@@ -354,11 +467,21 @@ export class MentionService {
       .where(
         and(
           eq(userMentions.userId, userId),
-          opts.pendingOnly ? isNull(userMentions.deliveredAt) : undefined,
+          opts.due !== undefined
+            ? and(
+                isNull(userMentions.seenAt),
+                lt(userMentions.noticeCount, MAX_NOTICES_PER_MENTION),
+                or(
+                  isNull(userMentions.noticedAt),
+                  lte(userMentions.noticedAt, opts.due - NOTICE_REPEAT_MS),
+                ),
+              )
+            : undefined,
+          opts.ids ? inArray(userMentions.id, opts.ids) : undefined,
         ),
       )
       .orderBy(opts.oldestFirst ? userMentions.createdAt : desc(userMentions.createdAt))
-      .limit(opts.limit ?? 20);
+      .limit(opts.limit ?? 50);
     return rows.map((r) => ({
       ...r,
       createdAt: Number(r.createdAt),
@@ -366,4 +489,66 @@ export class MentionService {
       author: r.author?.id ? r.author : null,
     }));
   }
+}
+
+/**
+ * The email for mentions nobody's assistant passed on. Names and paths were
+ * typed by other people: escaped in the HTML, and the line itself left out,
+ * as in the assistant's notice — the note is one click away.
+ */
+export function mentionEmail(
+  mentions: Mention[],
+  userId: string,
+  appOrigin: string | undefined,
+): { subject: string; text: string; html: string } {
+  const who = (m: Mention) =>
+    oneLine(m.author?.displayName || (m.author?.username ? `@${m.author.username}` : 'Someone'));
+  const base = appOrigin?.replace(/\/+$/, '');
+  const link = (m: Mention) => {
+    if (!base) return null;
+    const route = m.path.replace(/\.md$/i, '').split('/').map(encodeURIComponent).join('/');
+    return m.ownerId === userId
+      ? `${base}/notes/${route}`
+      : `${base}/notes/shared/${encodeURIComponent(m.ownerId)}/${route}`;
+  };
+  const subject =
+    mentions.length === 1
+      ? `${who(mentions[0]!)} mentioned you in BrainStack`
+      : `You were mentioned ${mentions.length} times in BrainStack`;
+  const lines = mentions.map((m) => {
+    const url = link(m);
+    return { text: `- ${who(m)}, in ${oneLine(m.path)}${url ? `: ${url}` : ''}`, m, url };
+  });
+  const text =
+    `${mentions.length === 1 ? 'Someone mentioned you' : 'You were mentioned'} in BrainStack, ` +
+    `and your assistant has not passed it on yet:\n\n${lines.map((l) => l.text).join('\n')}\n\n` +
+    'Your assistant can show them too: ask it for your BrainStack mentions.\n';
+  const html =
+    `<p>${mentions.length === 1 ? 'Someone mentioned you' : 'You were mentioned'} in BrainStack, ` +
+    'and your assistant has not passed it on yet:</p><ul>' +
+    lines
+      .map(
+        ({ m, url }) =>
+          `<li>${escapeHtml(who(m))}, in ` +
+          (url
+            ? `<a href="${escapeHtml(url)}">${escapeHtml(oneLine(m.path))}</a>`
+            : escapeHtml(oneLine(m.path))) +
+          '</li>',
+      )
+      .join('') +
+    '</ul><p>Your assistant can show them too: ask it for your BrainStack mentions.</p>';
+  return { subject, text, html };
+}
+
+function oneLine(s: string): string {
+  return s.replace(/[\r\n]+/g, ' ').slice(0, 200);
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }

@@ -44,6 +44,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
       title: 'Search the brain',
       description:
         "Full-text search over notes in BrainStack, ranked the way gather_context ranks them: a note the query names by title first, then the matches, those outside the named note's folder lower. `scope` decides what is searched: `all` (default) the user's own notes and the folders shared with them, `mine` only their own, `shared` only the shared ones. Returns up to `limit` hits (default 10, at most 50), each with a `snippet`, a `reason`, and the `ownerId` of the vault it lives in.",
+      annotations: { readOnlyHint: true },
       inputSchema: {
         query: field().min(1),
         limit: z.number().int().min(1).max(50).optional(),
@@ -87,6 +88,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
     {
       title: 'Read a note',
       description: 'Read a single note from the brain by its path (relative to NOTES_DIR).',
+      annotations: { readOnlyHint: true },
       inputSchema: { path: field().min(1), ownerId: OWNER_ARG },
     },
     async ({ path, ownerId }) => {
@@ -108,6 +110,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
     {
       title: 'Read several notes',
       description: `Read up to ${MAX_NOTES_READ} notes in one call — the ones gather_context listed in \`leftOut\` or cut short, for example — instead of one get_note each. Each entry takes a \`path\` and, for a folder shared with the user, its \`ownerId\`. A note that cannot be read comes back with an \`error\` in its place; the others are read regardless. Bodies share a budget of ${MAX_NOTES_READ_CHARS} characters: a note cut to fit says \`truncated: true\` — open it alone with get_note.`,
+      annotations: { readOnlyHint: true },
       inputSchema: {
         notes: z
           .array(z.object({ path: field().min(1), ownerId: OWNER_ARG }))
@@ -154,6 +157,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
       title: 'List notes',
       description:
         'List notes in BrainStack. Filter by folder prefix, tag, a frontmatter facet (facetKey + facetValue — see list_facets), or frontmatter status. Sorted by mtime desc.',
+      annotations: { readOnlyHint: true },
       inputSchema: {
         folder: field().optional(),
         tag: field().optional(),
@@ -185,6 +189,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
       description:
         'Return a hierarchical view of the vault. Scope to a subfolder with `path`. ' +
         'Cap depth with `depth` (default 4). Folders are listed before files; both alphabetical.',
+      annotations: { readOnlyHint: true },
       inputSchema: {
         path: field().optional(),
         depth: z.number().int().min(1).max(MAX_TREE_DEPTH).optional(),
@@ -209,6 +214,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
       description:
         'List every note flagged as a decision (tag `decisión`/`decision` or frontmatter `status: decidido`). ' +
         'Optional folder scope.',
+      annotations: { readOnlyHint: true },
       inputSchema: {
         folder: field().optional(),
         limit: z.number().int().min(1).max(500).optional(),
@@ -231,6 +237,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
     {
       title: 'List backlinks',
       description: 'List every note that links to or embeds the given path (note or attachment).',
+      annotations: { readOnlyHint: true },
       inputSchema: { path: field().min(1), ownerId: OWNER_ARG },
     },
     async ({ path, ownerId }) => {
@@ -256,6 +263,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
       title: 'List outbound links',
       description:
         'List every note or attachment the given path links to or embeds — the mirror of list_links.',
+      annotations: { readOnlyHint: true },
       inputSchema: { path: field().min(1), ownerId: OWNER_ARG },
     },
     async ({ path, ownerId }) => {
@@ -282,6 +290,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
       title: 'List related notes',
       description:
         'Notes related to the given path by a shared tag or frontmatter facet (e.g. both using `technologies: nextjs`), ranked by how rare the shared signal is — sharing an uncommon tag outranks sharing a technology half the vault uses. Own vault only; does not take `ownerId`.',
+      annotations: { readOnlyHint: true },
       inputSchema: { path: field().min(1), limit: z.number().int().min(1).max(50).optional() },
     },
     async ({ path, limit }) => {
@@ -301,6 +310,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
       title: 'List unlinked mentions',
       description:
         "Where a note is named without a wikilink, both ways: `incoming` lists other notes whose text says this note's title or an alias; `outgoing` lists notes whose title this note's text says. Each row has the other note's path, the text as written, how many times, and a snippet. Read-only: to link them, propose the edit to the user and write it with `update_note` once they approve, replacing the text with `[[path|text as written]]`. Own vault only; does not take `ownerId`.",
+      annotations: { readOnlyHint: true },
       inputSchema: { path: field().min(1) },
     },
     async ({ path }) => {
@@ -319,6 +329,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
       title: 'Gather context for a question or a prompt',
       description:
         "Start here for any question or task about the user's notes: one call instead of search_brain, list_notes and get_note one by one. Pass the user's message as `text` (and, if you like, the vague phrases in it as `terms`). Returns `notes`, ranked: the notes the text names by title, alias or [[link]]; the best full-text hits for the question itself and for each term; and the notes those link to or from (`depth` hops, default 1) — decisions weigh extra. Each note comes with `reason`, `isDecision`, its `checksum` and its body in `excerpt`, whole when it fits `maxChars`; a `truncated` one also lists its `sections` (every heading of the whole note), and one marked `tooLong` is past the size an assistant may write — propose splitting it into linked notes before adding to it, never condensing it. That is enough to change a note with edit_note or apply_changes without opening it — pass the `checksum` as `expectedChecksum`. Open a note with get_note (several with get_notes) only when `truncated` is true and you need the rest. `leftOut` names the strongest notes that did not fit (path, title, reason, no body): open one with get_note if the answer needs it. Returns `unresolved`: terms that matched nothing, and titles several notes share (with `candidates`) — never guess those, ask the user. Reads the user's own vault and the folders other people shared with them: a note in a shared folder comes with its `ownerId` — pass it to get_note with the same `path`. Writes no note; the call is kept in the user's own crawl history, which they can replay in the web app.",
+      annotations: { readOnlyHint: true },
       inputSchema: {
         text: z.string().min(1).max(MAX_TEXT_CHARS),
         terms: z.array(z.string().min(1).max(200)).max(MAX_TERMS).optional(),
@@ -353,6 +364,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
       title: 'Find where a new note goes',
       description:
         "Before creating a note: where it belongs, whether one like it already exists, and what it should link to — one call instead of list_tree, search_brain and opening indexes by hand. Pass the `title` it would have and its `text` (or a summary). Returns `duplicates` (notes already called that: propose adding to one of them instead), `folder` (the folder the most related notes live in, with `reason` and its `index` note when it has one — link the new note from it in the same apply_changes) and up to two `alternatives`, and `links` (the notes the text names, then the most related; a wikilink cannot cross into another owner's vault). A folder or note in a folder shared with the user comes with its `ownerId`, and a shared folder says whether the user may write there (`writable`). Writes nothing: put the proposal to the user, as for any write. Kept in the user's crawl history like gather_context.",
+      annotations: { readOnlyHint: true },
       inputSchema: {
         title: field().min(1),
         text: z.string().max(MAX_TEXT_CHARS).optional(),
@@ -398,6 +410,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
       title: 'List facets',
       description:
         "Structured frontmatter metadata other than tags — e.g. `technologies: [nextjs]` or `status: decidido`. Pass `path` for one note's facets (with `ownerId` for a note in a shared folder); omit it (optionally with `key`) to browse every (key, value) pair in use in your own vault, with counts. Browsing never takes another owner's `ownerId`.",
+      annotations: { readOnlyHint: true },
       inputSchema: {
         path: field().optional(),
         key: field().optional(),

@@ -80,6 +80,9 @@ export function buildServices(opts: BuildServicesOptions): Services {
     // nobody, so a mention of it is never passed on.
     canRead: async (userId, ownerId, path) =>
       (await sharing.canRead(userId, ownerId, path)) && (await notes.hasNote(ownerId, path)),
+    // A mention no assistant passed on goes out by email, linking to the note.
+    email: emailSender,
+    appOrigin: opts.appOrigin ?? opts.publicOrigin,
   });
 
   const notes = new NoteService({
