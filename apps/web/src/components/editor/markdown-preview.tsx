@@ -17,17 +17,19 @@ import rehypeHighlight from 'rehype-highlight';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 
 import {
   PropertiesBlock,
   readPropertiesOpen,
   writePropertiesOpen,
 } from '@/components/note/properties-block';
+import { ExternalLinkDialog } from '@/components/note/external-link-dialog';
 import { LinkPeek, usePeek } from '@/components/note/link-peek';
 import { noteSanitizeSchema } from '@/lib/markdown-sanitize';
 import { remarkWikilinks } from '@/lib/remark-wikilinks';
 import { externalImageHost } from '@/lib/external-image';
+import { externalLinkDestination, leavesPage, type LinkDestination } from '@/lib/external-link';
 import { serverOrigin } from '@/lib/server-url';
 import { cn } from '@/lib/utils';
 import { safeDecodeURI } from '@/lib/safe-decode';
@@ -56,6 +58,7 @@ export function MarkdownPreview({
   const peek = usePeek();
   const [propsOpen, setPropsOpen] = useState(true);
   useEffect(() => setPropsOpen(readPropertiesOpen()), []);
+  const [leaving, setLeaving] = useState<LinkDestination | null>(null);
 
   const components = useMemo<Components>(
     () => ({
@@ -90,14 +93,28 @@ export function MarkdownPreview({
           // shouldn't happen — embeds become images upstream — but be safe.
           return <span>{children}</span>;
         }
-        const isExternal = /^[a-z][a-z0-9+.-]*:/i.test(raw);
+        const isExternal = leavesPage(raw);
+        // A link that leaves BrainStack is not followed on the first click: the
+        // dialog names where it goes first (see external-link.ts). Middle and
+        // modified clicks too, or they would be the way around it.
+        const hold = (e: MouseEvent<HTMLAnchorElement>) => {
+          if (!isExternal) return;
+          const dest = externalLinkDestination(raw, [window.location.origin, serverOrigin()], window.location.href);
+          if (dest === null) return;
+          e.preventDefault();
+          setLeaving(dest);
+        };
         return (
           <a
+            {...rest}
             href={raw}
             target={isExternal ? '_blank' : undefined}
-            rel={isExternal ? 'noreferrer' : undefined}
+            rel={isExternal ? 'noopener noreferrer' : undefined}
+            onClick={hold}
+            onAuxClick={(e) => {
+              if (e.button === 1) hold(e);
+            }}
             className="text-accent underline decoration-dotted underline-offset-2 hover:text-accent-hover"
-            {...rest}
           >
             {children}
           </a>
@@ -292,6 +309,7 @@ export function MarkdownPreview({
         )}
       </div>
       <LinkPeek target={peek.target} onEnter={peek.keep} onLeave={peek.hide} />
+      <ExternalLinkDialog destination={leaving} onClose={() => setLeaving(null)} />
     </div>
   );
 }
