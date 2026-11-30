@@ -7,9 +7,19 @@ import pino from 'pino';
 import superjson from 'superjson';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { pgSchema } from '@brainstack/core/pg';
+import { eq } from 'drizzle-orm';
+
 import { createBrainStack, type BrainStack } from './boot.js';
 import { _resetConfigForTests, loadConfig } from './config/env.js';
 import { SESSION_COOKIE } from './http/middleware/auth.js';
+import { CapturingEmailSender } from './services/EmailSender.js';
+import {
+  EMAIL_AFTER_MS,
+  MAX_NOTICES_PER_MENTION,
+  MentionService,
+  NOTICE_REPEAT_MS,
+} from './services/MentionService.js';
 import { createTestDatabase, type TestDatabase } from './services/testDb.js';
 
 const logger = pino({ level: 'silent' });
@@ -387,5 +397,187 @@ describe('mentions', () => {
       pablo.cookie,
     );
     expect(asPablo.data).toEqual([{ userId: ana.id, username: 'ana', displayName: null }]);
+  });
+
+  /** Moves every mention of `userId` back in time, as if `ms` had passed. */
+  async function age(userId: string, ms: number) {
+    const rows = await bs.db
+      .select()
+      .from(pgSchema.userMentions)
+      .where(eq(pgSchema.userMentions.userId, userId));
+    for (const r of rows) {
+      await bs.db
+        .update(pgSchema.userMentions)
+        .set({
+          createdAt: Number(r.createdAt) - ms,
+          ...(r.noticedAt === null ? {} : { noticedAt: Number(r.noticedAt) - ms }),
+        })
+        .where(eq(pgSchema.userMentions.id, r.id));
+    }
+  }
+
+  it('are handed again, spaced out, until the person sees them or the count runs out', async () => {
+    const { ana, pablo } = await setup();
+    await trpc('notes.create', { path: 'orbit/plan.md', content: '@pablo hola' }, ana.cookie);
+
+    const first = noticesIn((await mcpCall(pablo.key, 'list_notes', {})).texts);
+    expect(first).toContain('even if the conversation is about something else');
+    expect(first).not.toContain('handed to you before');
+    // Not again in the same stretch of work.
+    expect((await mcpCall(pablo.key, 'list_notes', {})).texts).toHaveLength(1);
+
+    for (let n = 2; n <= MAX_NOTICES_PER_MENTION; n++) {
+      await age(pablo.id, NOTICE_REPEAT_MS);
+      const again = await mcpCall(pablo.key, 'list_notes', {});
+      expect(mentionsIn(again.texts)).toHaveLength(1);
+      expect(noticesIn(again.texts)).toContain('handed to you before');
+    }
+    await age(pablo.id, NOTICE_REPEAT_MS);
+    expect((await mcpCall(pablo.key, 'list_notes', {})).texts).toHaveLength(1);
+  });
+
+  it('stop being handed once the person asks for their mentions', async () => {
+    const { ana, pablo } = await setup();
+    await trpc('notes.create', { path: 'orbit/plan.md', content: '@pablo hola' }, ana.cookie);
+    await mcpCall(pablo.key, 'list_notes', {});
+    await mcpCall(pablo.key, 'list_mentions', {});
+    await age(pablo.id, NOTICE_REPEAT_MS);
+    expect((await mcpCall(pablo.key, 'list_notes', {})).texts).toHaveLength(1);
+  });
+
+  describe('by email', () => {
+    function mailer() {
+      const sent = new CapturingEmailSender();
+      const service = new MentionService({
+        db: bs.db,
+        logger,
+        canRead: async (userId, ownerId, path) =>
+          (await bs.services.sharing.canRead(userId, ownerId, path)) &&
+          (await bs.services.notes.hasNote(ownerId, path)),
+        email: sent,
+        appOrigin: 'https://brain.example.com/',
+      });
+      return { sent, service };
+    }
+
+    it('go out when no assistant was handed them within the hour, once, with a link', async () => {
+      const { ana, pablo } = await setup();
+      await trpc('notes.create', { path: 'orbit/Plan #1.md', content: '@pablo hola' }, ana.cookie);
+      const { sent, service } = mailer();
+
+      expect(await service.emailUnheard()).toBe(0);
+      await age(pablo.id, EMAIL_AFTER_MS);
+      expect(await service.emailUnheard()).toBe(1);
+      expect(await service.emailUnheard()).toBe(0);
+
+      expect(sent.sent).toHaveLength(1);
+      const mail = sent.sent[0]!;
+      expect(mail.to).toBe('pablo@x.test');
+      expect(mail.subject).toBe('@ana mentioned you in BrainStack');
+      expect(mail.text).toContain(
+        `https://brain.example.com/notes/shared/${ana.id}/orbit/Plan%20%231`,
+      );
+      // The line itself stays in the note, as in the assistant's notice.
+      expect(mail.text).not.toContain('hola');
+    });
+
+    it('do not go out when an assistant was handed them, or the person saw them', async () => {
+      const { ana, pablo, eve } = await setup();
+      await bs.services.sharing.grant({
+        ownerId: ana.id,
+        sharedWithUserId: eve.id,
+        folderPath: 'orbit',
+        grantedBy: ana.id,
+        permission: 'read',
+      });
+      await trpc('notes.create', { path: 'orbit/plan.md', content: '@pablo @eve hola' }, ana.cookie);
+      await mcpCall(pablo.key, 'list_notes', {});
+      await mcpCall(eve.key, 'list_mentions', {});
+      await age(pablo.id, EMAIL_AFTER_MS);
+      await age(eve.id, EMAIL_AFTER_MS);
+      const { sent, service } = mailer();
+      expect(await service.emailUnheard()).toBe(0);
+      expect(sent.sent).toHaveLength(0);
+    });
+
+    it('do not go out about a note the person can no longer read', async () => {
+      const { ana, pablo } = await setup();
+      await trpc('notes.create', { path: 'orbit/plan.md', content: '@pablo hola' }, ana.cookie);
+      await bs.services.sharing.revoke({
+        ownerId: ana.id,
+        folderPath: 'orbit',
+        sharedWithUserId: pablo.id,
+      });
+      await age(pablo.id, EMAIL_AFTER_MS);
+      const { sent, service } = mailer();
+      expect(await service.emailUnheard()).toBe(0);
+      expect(sent.sent).toHaveLength(0);
+    });
+
+    it('are tried again on the next run when sending fails', async () => {
+      const { ana, pablo } = await setup();
+      await trpc('notes.create', { path: 'orbit/plan.md', content: '@pablo hola' }, ana.cookie);
+      await age(pablo.id, EMAIL_AFTER_MS);
+      const failing = new MentionService({
+        db: bs.db,
+        logger,
+        canRead: async () => true,
+        email: {
+          send: async () => {
+            throw new Error('smtp down');
+          },
+        },
+      });
+      expect(await failing.emailUnheard()).toBe(0);
+      const { sent, service } = mailer();
+      expect(await service.emailUnheard()).toBe(1);
+      expect(sent.sent).toHaveLength(1);
+    });
+
+    it('are never sent by an instance without email', async () => {
+      const { ana, pablo } = await setup();
+      await trpc('notes.create', { path: 'orbit/plan.md', content: '@pablo hola' }, ana.cookie);
+      await age(pablo.id, EMAIL_AFTER_MS);
+      expect(await bs.services.mentions.emailUnheard()).toBe(0);
+    });
+  });
+});
+
+describe('tools that only read', () => {
+  it('say so, so a host can let them run without asking each time', async () => {
+    const { key } = await person('ana@x.test');
+    const res = await request('/mcp', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${key}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+    const raw = await res.text();
+    const json = raw.includes('data: ') ? raw.split('data: ')[1]!.trim() : raw;
+    const tools = (
+      JSON.parse(json) as {
+        result: { tools: Array<{ name: string; annotations?: { readOnlyHint?: boolean } }> };
+      }
+    ).result.tools;
+    const readOnly = tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name);
+    for (const name of [
+      'gather_context',
+      'search_brain',
+      'get_note',
+      'list_notes',
+      'place_note',
+      'list_shares',
+      'list_shared_with_me',
+      'list_mentions',
+      'get_brainstack_guide',
+    ]) {
+      expect(readOnly).toContain(name);
+    }
+    for (const name of ['create_note', 'edit_note', 'apply_changes', 'delete', 'share_folder']) {
+      expect(readOnly).not.toContain(name);
+    }
   });
 });

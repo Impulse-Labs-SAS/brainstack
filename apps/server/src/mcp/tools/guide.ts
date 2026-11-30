@@ -12,6 +12,7 @@ export function registerGuideTools(server: McpServer, _ctx: McpToolContext): voi
       title: 'BrainStack guide for AI assistants',
       description:
         'Return the canonical BrainStack instructions for AI assistants (Skill content).',
+      annotations: { readOnlyHint: true },
       inputSchema: {},
     },
     () => TEXT(GUIDE),

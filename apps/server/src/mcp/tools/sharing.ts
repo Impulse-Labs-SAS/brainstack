@@ -25,6 +25,7 @@ export function registerSharingTools(
       title: 'List shared folders',
       description:
         'List folders that other users have shared with me. Returns folder path, owner id, owner display name, owner email, owner username (what to write after an @ to mention them in a note), permission ("read" or "write"), and granted_at. Pass the owner id as `ownerId` to the note tools to read — or, with write permission, to edit — inside that folder; paths are relative to the owner\'s root.',
+      annotations: { readOnlyHint: true },
       inputSchema: {},
     },
     async () => {
@@ -43,6 +44,7 @@ export function registerSharingTools(
       title: 'List folders I shared',
       description:
         'List the folders I have shared, who has access to each (with their username, what to write after an @ to mention them in a note), and with what permission. Optionally filter to a single folder with `path`.',
+      annotations: { readOnlyHint: true },
       inputSchema: { path: field().optional() },
     },
     async ({ path }) => {

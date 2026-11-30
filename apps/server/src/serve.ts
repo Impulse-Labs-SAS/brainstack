@@ -6,8 +6,8 @@
 // CORS lets them talk.
 //
 // What it boots is `createBrainStack`, shared with the Netlify function; this
-// file only adds what a long-lived process needs: a port, an hourly purge and
-// a clean shutdown.
+// file only adds what a long-lived process needs: a port, an hourly purge,
+// mention emails every few minutes and a clean shutdown.
 
 import { serve } from '@hono/node-server';
 
@@ -19,11 +19,21 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const logger = getLogger();
 
-  const { app, purgeExpired, close: closeDb } = await createBrainStack({ config, logger });
+  const {
+    app,
+    services,
+    purgeExpired,
+    close: closeDb,
+  } = await createBrainStack({ config, logger });
 
   // Expired sessions, links and OAuth rows: once at boot, then every hour.
   const purge = setInterval(() => void purgeExpired(), 60 * 60 * 1000);
   purge.unref();
+  // Mentions no assistant passed on within the hour, by email where there is
+  // a sender. On Netlify the scheduled function `mention-emails` does this.
+  // emailUnheard logs its own failures and never throws.
+  const mentionEmails = setInterval(() => void services.mentions.emailUnheard(), 10 * 60 * 1000);
+  mentionEmails.unref();
 
   const server = serve({ fetch: app.fetch, port: config.PORT }, (info) => {
     logger.info({ port: info.port }, 'BrainStack server listening');
@@ -38,6 +48,7 @@ async function main(): Promise<void> {
   const shutdown = (signal: NodeJS.Signals): void => {
     logger.info({ signal }, 'shutting down');
     clearInterval(purge);
+    clearInterval(mentionEmails);
     server.close(() => {
       closeDb()
         .catch((err: unknown) => logger.error({ err }, 'closing the database failed'))
