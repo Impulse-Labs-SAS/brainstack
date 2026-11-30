@@ -17,7 +17,8 @@
 // out, a few times, until the person asks for their mentions. And someone
 // whose assistant never calls BrainStack would never hear at all, so a
 // mention no assistant was handed within the hour goes out by email, where
-// the instance can send one.
+// the instance can send one, on the next run of whatever calls
+// `emailUnheard`: every ten minutes on a long-lived server, every six hours on Netlify.
 
 import {
   addedHandleMentions,

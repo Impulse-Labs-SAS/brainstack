@@ -1,4 +1,4 @@
-// Emails the @mentions no assistant passed on within the hour.
+// Emails, every six hours, the @mentions no assistant passed on within the hour.
 //
 // A mention reaches people through their own assistant, riding on its next
 // call to BrainStack. Someone whose assistant does not call BrainStack all
@@ -29,7 +29,8 @@ export default async (): Promise<Response> => {
   return new Response(null, { status: 204 });
 };
 
-// Hourly: a mention is emailed one to two hours after it was written, if no
-// assistant was handed it by then. Not more often: every run wakes the
-// database, and a serverless Postgres bills the time it stays awake.
-export const config: Config = { schedule: '@hourly' };
+// Every six hours (00, 06, 12 and 18 UTC): a mention no assistant was handed
+// within the hour is emailed at the next run, so up to about seven hours late.
+// Not more often: every run is a function invocation and wakes the database,
+// both of which a free plan counts, and most runs find nothing to send.
+export const config: Config = { schedule: '0 */6 * * *' };
