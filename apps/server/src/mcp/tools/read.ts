@@ -20,8 +20,18 @@ import { MAX_TREE_DEPTH } from '../../services/NoteService.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { JSON_TEXT, MAX_NOTES_READ, MAX_NOTES_READ_CHARS } from '../shared.js';
 import type { McpToolContext } from '../context.js';
+import type { MentionService } from '../../services/MentionService.js';
 
-export function registerReadTools(server: McpServer, ctx: McpToolContext): void {
+/**
+ * `mentions`, when given, hears which notes the user opened with `get_note` and
+ * `get_notes`: a mention of them in one is read. Not `gather_context` or a
+ * search, which hand over notes nobody asked to open.
+ */
+export function registerReadTools(
+  server: McpServer,
+  ctx: McpToolContext,
+  mentions?: MentionService,
+): void {
   const {
     notes,
     search,
@@ -95,6 +105,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
       try {
         const owner = await readOwner(path, ownerId);
         const note = await notes.get(owner, path);
+        if (principal?.userId) await mentions?.markRead(principal.userId, owner, [note.path]);
         // Whose words these are comes before the words: a shared note can be
         // written by anyone with access to the folder, and reads back with the
         // same weight as the user's own unless the assistant is told first.
@@ -125,6 +136,7 @@ export function registerReadTools(server: McpServer, ctx: McpToolContext): void 
             try {
               const owner = await readOwner(path, ownerId);
               const note = await notes.get(owner, path);
+              if (principal?.userId) await mentions?.markRead(principal.userId, owner, [note.path]);
               return { ...ownership(owner), ...note, ...sizeNotice(note.body) };
             } catch (err) {
               if (!toAppError(err)) logger.error({ err }, 'get_notes read failed');

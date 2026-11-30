@@ -88,7 +88,7 @@ export function buildMcpServer(opts: BuildMcpServerOptions): McpServer {
     attachNotices(server, opts.mentions, opts.principal.userId, opts.logger);
   }
 
-  registerReadTools(server, ctx);
+  registerReadTools(server, ctx, opts.mentions);
   registerWriteTools(server, ctx, { appOrigin: opts.appOrigin });
   registerSharingTools(server, ctx, { appOrigin: opts.appOrigin });
   registerGuideTools(server, ctx);

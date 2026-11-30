@@ -20,6 +20,7 @@ import { useModKey } from '@/components/layout/app-shell';
 import { useNoteOpen, useNotesChrome } from '@/components/layout/notes-chrome';
 import { NoteEditor } from '@/components/editor/note-editor';
 import { ConnectionsPanel } from '@/components/ecosystem/connections-panel';
+import { MentionReads } from '@/components/note/mention-reads';
 import { NoteHeader, revealFolder, type NoteMenuItem } from '@/components/note/note-header';
 import { readFlag, writeFlag } from '@/lib/local-flag';
 import { extractOutline } from '@/lib/outline';
@@ -53,7 +54,8 @@ export default function SharedNotePage() {
 
   const isNote = !!sharedWithMe.data && !isFolder;
   const note = trpc.notes.getForOwner.useQuery(
-    { ownerId, path },
+    // `opened`: this is the note page, so a mention of the reader in it is read.
+    { ownerId, path, opened: true },
     // Refetched on focus: on a shared note, someone else's edit is the
     // expected case, and a clean draft picks it up.
     { enabled: isNote && !!ownerId, placeholderData: keepPreviousData, refetchOnWindowFocus: true },
@@ -280,6 +282,7 @@ export default function SharedNotePage() {
         menu={menu}
         mod={mod}
       />
+      <MentionReads path={path} ownerId={ownerId} />
       {conflict && (
         <div
           role="alert"
