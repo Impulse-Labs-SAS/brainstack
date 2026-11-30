@@ -1588,6 +1588,7 @@ export class NoteService {
       isDecision: boolean;
       checksum: string;
       chars: number;
+      importSource: unknown;
     }>
   > {
     const inScope = this.inScope(viewerId, sharedScopes);
@@ -1607,6 +1608,9 @@ export class NoteService {
             replace(${notes.body}, chr(13) || chr(10), chr(10)),
             ' ' || chr(9) || chr(10) || chr(13)
           ))::int`,
+          // Only the field an import writes the file's name to; Sentinel
+          // decides what it means (importedFrom).
+          importSource: sql<unknown>`${notes.frontmatter} -> 'source'`,
         })
         .from(notes)
         .where(inArray(notes.path, physical)),
@@ -1639,6 +1643,7 @@ export class NoteService {
         isDecision: decisions.has(r.path),
         checksum: r.checksum,
         chars: Number(r.chars),
+        importSource: r.importSource,
       }));
   }
 

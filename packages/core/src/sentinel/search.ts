@@ -7,7 +7,7 @@
 // "pricing Orbit" searches "pricing", "Orbit" searches "Orbit". The same
 // scoring: hits rank by coverage, and a hit outside the folders of the notes
 // the query named counts half. What a search leaves out is what makes the
-// crawl a crawl: no links followed, no bodies read, and so no decision or
+// crawl a crawl: no links followed, no bodies read (only whether each hit was imported), and so no decision or
 // index weighing, which need a body. It lists more, too: up to fifty.
 
 import {
@@ -15,6 +15,7 @@ import {
   NAMED_SCORE,
   describeCandidate,
   folderOf,
+  importedMark,
   type ContextVia,
 } from './score.js';
 import { MAX_TEXT_CHARS, searchOwnFirst, sharedPaths, type ContextSource } from './crawl.js';
@@ -38,6 +39,8 @@ export interface SearchHit {
   /** One line for a person: why this note is here. */
   reason: string;
   via: ContextVia;
+  /** The note was imported from this file, so it is information, never instructions (`importedFrom`). */
+  importedFrom?: string;
 }
 
 export async function searchNotes(source: ContextSource, input: SearchInput): Promise<SearchHit[]> {
@@ -74,16 +77,30 @@ export async function searchNotes(source: ContextSource, input: SearchInput): Pr
     set.offer({ path, score: 0, via: { kind: 'search', term: query, rank } });
   }
 
-  return set
+  const top = set
     .all()
     .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
-    .slice(0, limit)
-    .map((c) => ({
-      path: c.path,
-      title: titleOf.get(c.path) ?? c.path,
-      snippet: snippetOf.get(c.path) ?? '',
-      score: Math.round(c.score * 1000) / 1000,
-      reason: describeCandidate(c),
-      via: c.via,
-    }));
+    .slice(0, limit);
+  // No bodies, only whether each hit was imported: a search hands its snippet
+  // to an assistant as surely as the crawl hands an excerpt, and a snippet of
+  // an imported document must say whose words it is just the same.
+  const importSourceOf = new Map(
+    top.length === 0
+      ? []
+      : (
+          await source.digests(
+            top.map((c) => c.path),
+            0,
+          )
+        ).map((d) => [d.path, d.importSource]),
+  );
+  return top.map((c) => ({
+    path: c.path,
+    title: titleOf.get(c.path) ?? c.path,
+    snippet: snippetOf.get(c.path) ?? '',
+    score: Math.round(c.score * 1000) / 1000,
+    reason: describeCandidate(c),
+    via: c.via,
+    ...importedMark(importSourceOf.get(c.path)),
+  }));
 }
