@@ -605,6 +605,22 @@ const mentionRead: PgMigration = {
   ],
 };
 
+/**
+ * A share waits for its recipient before it gives access.
+ *
+ * Every grant made before this was live the moment it was made, and its
+ * recipient has been using it since; they count as accepted from then, so
+ * nothing anybody already reads disappears.
+ */
+const shareAcceptance: PgMigration = {
+  name: '0019_pg_share_acceptance',
+  statements: [
+    `ALTER TABLE folder_shares ADD COLUMN IF NOT EXISTS accepted_at BIGINT`,
+    `ALTER TABLE folder_shares ADD COLUMN IF NOT EXISTS announced_at BIGINT`,
+    `UPDATE folder_shares SET accepted_at = granted_at WHERE accepted_at IS NULL`,
+  ],
+};
+
 export const pgMigrations: readonly PgMigration[] = [
   init,
   graphAndAuth,
@@ -624,4 +640,5 @@ export const pgMigrations: readonly PgMigration[] = [
   userMentions,
   mentionDelivery,
   mentionRead,
+  shareAcceptance,
 ];
