@@ -9,7 +9,7 @@
 // used to belong to the indexer and the watcher; with no filesystem to watch,
 // deriving it inline is both simpler and impossible to get out of sync.
 
-import { and, desc, eq, inArray, like, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, like, or, sql, type SQL } from 'drizzle-orm';
 import { parseNote, serializeNote } from '../parser/index.js';
 import { normalizeNoteKey, normalizeRelativePath } from '../paths.js';
 import { linkSnippet } from '../links/snippet.js';
@@ -54,6 +54,11 @@ export interface StoredNote {
    * a row written before ownership existed and not yet backfilled.
    */
   ownerId: string | null;
+  /**
+   * Everyone who has written the note's content, in the order they first did.
+   * Empty when the note predates the record: who wrote it is not known.
+   */
+  authors: string[];
 }
 
 export interface NoteSummary {
@@ -118,7 +123,27 @@ const NOTE_COLUMNS = {
   createdAt: notes.createdAt,
   checksum: notes.checksum,
   ownerId: notes.ownerId,
+  authors: notes.authors,
 } as const;
+
+/**
+ * `authors` after a write by `incoming`: those already recorded, then whoever
+ * is new, in order. A write that changed nothing — same checksum — is nobody's
+ * writing, so it records nobody; neither does one that names no author (a link
+ * rewrite after a move).
+ */
+function mergedAuthors(incoming: SQL, incomingChecksum: SQL) {
+  return sql`CASE WHEN ${notes.checksum} = ${incomingChecksum} THEN ${notes.authors}
+                  ELSE ${notes.authors} || ARRAY(
+                    SELECT a FROM unnest(${incoming}) AS a
+                     WHERE NOT (a = ANY(${notes.authors}))
+                  ) END`;
+}
+
+/** A list of ids as a Postgres `text[]` parameter, the same on every driver. */
+function textArray(ids: readonly string[]): SQL {
+  return sql`string_to_array(${ids.join('\n')}, ${'\n'})::text[]`;
+}
 
 export class PgNoteStore {
   constructor(private readonly db: PgDb) {}
@@ -148,7 +173,12 @@ export class PgNoteStore {
    * Create a note. Fails if the path is taken — callers meaning "create or
    * replace" should use `upsert`.
    */
-  async create(path: string, rawMarkdown: string, ownerId?: string): Promise<StoredNote> {
+  async create(
+    path: string,
+    rawMarkdown: string,
+    ownerId?: string,
+    authors: readonly string[] = [],
+  ): Promise<StoredNote> {
     const key = normalizeNoteKey(path);
     const parsed = parseNote(rawMarkdown, { path: key });
     const now = Date.now();
@@ -168,6 +198,7 @@ export class PgNoteStore {
         createdAt: now,
         updatedAt: now,
         ownerId: ownerId ?? null,
+        authors: [...new Set(authors)],
       })
       .onConflictDoNothing({ target: notes.path })
       .returning(NOTE_COLUMNS);
@@ -193,6 +224,7 @@ export class PgNoteStore {
     rawMarkdown: string,
     expectedChecksum: string,
     ownerId?: string,
+    authors: readonly string[] = [],
   ): Promise<StoredNote> {
     const key = normalizeNoteKey(path);
     const parsed = parseNote(rawMarkdown, { path: key });
@@ -209,6 +241,7 @@ export class PgNoteStore {
         checksum: parsed.checksum,
         updatedAt: sql`CASE WHEN ${notes.checksum} = ${parsed.checksum}
                             THEN ${notes.updatedAt} ELSE ${now} END`,
+        authors: mergedAuthors(textArray(authors), sql`${parsed.checksum}`),
       })
       .where(and(eq(notes.path, key), eq(notes.checksum, expectedChecksum)))
       .returning(NOTE_COLUMNS);
@@ -231,7 +264,12 @@ export class PgNoteStore {
    * Idempotent by checksum: rewriting identical content leaves `updated_at`
    * untouched, which preserves the property the old watcher gave us for free.
    */
-  async upsert(path: string, rawMarkdown: string, ownerId?: string): Promise<StoredNote> {
+  async upsert(
+    path: string,
+    rawMarkdown: string,
+    ownerId?: string,
+    authors: readonly string[] = [],
+  ): Promise<StoredNote> {
     const key = normalizeNoteKey(path);
     const parsed = parseNote(rawMarkdown, { path: key });
     const now = Date.now();
@@ -248,6 +286,7 @@ export class PgNoteStore {
         createdAt: now,
         updatedAt: now,
         ownerId: ownerId ?? null,
+        authors: [...new Set(authors)],
       })
       .onConflictDoUpdate({
         target: notes.path,
@@ -262,6 +301,7 @@ export class PgNoteStore {
           // An update never reassigns ownership; it only fills it in when the
           // row predates owners and the caller knows who it belongs to.
           ownerId: sql`COALESCE(${notes.ownerId}, excluded.owner_id)`,
+          authors: mergedAuthors(sql`excluded.authors`, sql`excluded.checksum`),
         },
       })
       /*
@@ -430,7 +470,13 @@ export class PgNoteStore {
     // The owner travels with the note. Without it the new row was written with
     // a NULL owner, and its links were resolved against every vault at once
     // rather than inside its own.
-    const saved = await this.upsert(to, toMarkdown(existing), existing.ownerId ?? undefined);
+    // So do its authors: moving a note writes none of it.
+    const saved = await this.upsert(
+      to,
+      toMarkdown(existing),
+      existing.ownerId ?? undefined,
+      existing.authors,
+    );
     await this.remove(from);
 
     // `remove` flips every link that pointed at `from` to unresolved, still

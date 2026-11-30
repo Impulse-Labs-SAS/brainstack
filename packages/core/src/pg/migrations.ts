@@ -605,6 +605,17 @@ const mentionRead: PgMigration = {
   ],
 };
 
+/**
+ * Everyone who has written a note's content, in the order they first did.
+ * The owner of a folder shared for writing is not its only author, and an
+ * assistant reading the note has to know whose words it is reading. Notes
+ * already here start with nobody recorded: who wrote them is not known.
+ */
+const noteAuthors: PgMigration = {
+  name: '0019_pg_note_authors',
+  statements: [`ALTER TABLE notes ADD COLUMN IF NOT EXISTS authors TEXT[] NOT NULL DEFAULT '{}'`],
+};
+
 export const pgMigrations: readonly PgMigration[] = [
   init,
   graphAndAuth,
@@ -624,4 +635,5 @@ export const pgMigrations: readonly PgMigration[] = [
   userMentions,
   mentionDelivery,
   mentionRead,
+  noteAuthors,
 ];
