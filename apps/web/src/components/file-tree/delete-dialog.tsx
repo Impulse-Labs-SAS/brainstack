@@ -3,8 +3,8 @@
 // What deleting a note or a folder does, said before it happens: how many
 // notes go with it, who loses access to a shared folder, and how many links
 // from other notes will be left pointing nowhere. Deleting rewrites no link,
-// so those links stay in their text and show as not created yet. There is no
-// trash, and the dialog says that too.
+// so those links stay in their text and show as not created yet. What goes is
+// kept in the owner's trash for 30 days, and the dialog says that too.
 
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
@@ -103,7 +103,11 @@ export function DeleteDialog({ target, onCancel, onConfirm }: Props) {
       );
     }
   }
-  consequences.push('There is no trash, so this can’t be undone.');
+  consequences.push(
+    target.own
+      ? 'It goes to the trash, where you can restore it for 30 days.'
+      : 'It goes to the owner’s trash, where they can restore it for 30 days.',
+  );
 
   const okLabel = target.isFolder
     ? n > 0

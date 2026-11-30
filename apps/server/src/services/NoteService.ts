@@ -30,6 +30,7 @@ import {
   linkMentions,
   mentionSnippet,
   mentionTerms,
+  normalizeRelativePath,
   rewriteLinkTargets,
   serializeNote,
   type Frontmatter,
@@ -41,6 +42,7 @@ import {
   applyEdits,
   indexRenameFor,
   noteSize,
+  restoreConflicts,
   type NoteEdit,
   type NoteSize,
 } from '@brainstack/core/sentinel';
@@ -59,6 +61,7 @@ import {
 } from './affinity.js';
 import type { EmitEvent } from './events.js';
 import { resolveProjects, type ProjectRef } from './projects.js';
+import { Trash, type DeletedBy, type TrashedNote, type TrashEntry } from './trash.js';
 import {
   facetSignal,
   rankRelated,
@@ -292,8 +295,12 @@ export const MAX_TREE_DEPTH = 20;
 export class NoteService {
   private readonly store: PgNoteStore;
 
+  /** What every delete takes, kept for the owner to restore. */
+  private readonly trash: Trash;
+
   constructor(private readonly opts: NoteServiceOptions) {
     this.store = opts.store ?? new PgNoteStore(opts.db);
+    this.trash = new Trash(opts.db);
   }
 
   private toPhysical(ownerId: string, logical: string): string {
@@ -833,22 +840,23 @@ export class NoteService {
   }
 
   /**
-   * Delete a note, or a folder and everything under it.
-   *
-   * A folder has no row of its own, so a recursive delete on one removes its
-   * descendants and finds nothing at the path itself. That is a success, not a
-   * miss — which is what makes "delete this folder" work from the tree.
-   */
-  /**
    * Delete a note, or a folder and everything in it with `recursive`.
+   *
+   * Nothing is lost on the spot: what goes is kept in the owner's trash (see
+   * `trash.ts`) and can be restored whole for `TRASH_DAYS`. A folder has no
+   * row of its own, so a recursive delete on one removes its descendants and
+   * finds nothing at the path itself — a success, not a miss, which is what
+   * makes "delete this folder" work from the tree.
+   *
    * Answers with what is gone — notes and folders, as the caller names them —
-   * so whoever asked can show the blast radius instead of guessing it.
+   * so whoever asked can show the blast radius instead of guessing it, and the
+   * trash entry that holds it.
    */
   async remove(
     ownerId: string,
     path: string,
-    opts: { recursive?: boolean } = {},
-  ): Promise<{ deleted: string[]; deletedFolders: string[] }> {
+    opts: { recursive?: boolean; by?: DeletedBy } = {},
+  ): Promise<{ deleted: string[]; deletedFolders: string[]; trashId: string | null }> {
     const result = await this.removeAt(ownerId, path, opts);
     await this.opts.emit?.({
       type: 'note.deleted',
@@ -859,17 +867,43 @@ export class NoteService {
     return result;
   }
 
+  /**
+   * What deleting `path` would take, for Sentinel's `holdDelete`: how many
+   * notes, and whether some are under it as a folder.
+   */
+  async deleteScope(
+    ownerId: string,
+    path: string,
+    recursive: boolean,
+  ): Promise<{ notes: number; fromFolder: boolean }> {
+    const target = this.normalizeLogical(normalizeRelativePath(path));
+    const self = target.toLowerCase().endsWith('.md') && (await this.hasNote(ownerId, target)) ? 1 : 0;
+    const inFolder = recursive ? (await this.notesUnder(ownerId, target)).length : 0;
+    return { notes: self + inFolder, fromFolder: inFolder > 0 };
+  }
+
   private async removeAt(
     ownerId: string,
     path: string,
-    opts: { recursive?: boolean },
-  ): Promise<{ deleted: string[]; deletedFolders: string[] }> {
-    const physical = this.toPhysical(ownerId, path);
+    opts: { recursive?: boolean; by?: DeletedBy },
+  ): Promise<{ deleted: string[]; deletedFolders: string[]; trashId: string | null }> {
+    // The path as the store names it: a `./` or a trailing slash the caller
+    // typed would find nothing to keep and nothing to delete.
+    const physical = normalizeRelativePath(this.toPhysical(ownerId, path)).replace(/\/+$/, '');
     const logical = (p: string) => this.toLogical(ownerId, p);
 
     if (!opts.recursive) {
-      await this.store.remove(physical);
-      return { deleted: [logical(physical)], deletedFolders: [] };
+      const [note] = await this.snapshot(ownerId, [normalizeNoteKey(physical)]);
+      if (!note) throw new AppError(`not found: ${path}`, 'NOT_FOUND', 404);
+      const trashId = await this.trash.keep(ownerId, {
+        path: note.path,
+        isFolder: false,
+        notes: [note],
+        folders: [],
+        ...(opts.by ? { by: opts.by } : {}),
+      });
+      await this.dropTrashIfFails(ownerId, trashId, () => this.store.remove(physical));
+      return { deleted: [logical(physical)], deletedFolders: [], trashId };
     }
 
     // Grants go first. A folder implied only by its notes has no `folders`
@@ -878,46 +912,215 @@ export class NoteService {
     // the retry finds an empty path and stops at NOT_FOUND. Revoking only
     // shrinks access, so doing it before anything is deleted is always safe —
     // a delete that then fails leaves a folder nobody else can see, never a
-    // share pointing at a folder that is gone.
+    // share pointing at a folder that is gone. Restoring from the trash does
+    // not share it again: that is the owner's to decide.
     await this.opts.onFolderGone?.(ownerId, this.toLogical(ownerId, physical));
 
     const under = await this.opts.db
       .select({ path: notes.path })
       .from(notes)
       .where(and(this.ownedBy(ownerId), like(notes.path, `${escapeLike(physical)}/%`)));
-
-    if (under.length > 0) {
-      await this.store.removeMany(under.map((r) => r.path));
-    }
-
-    // The folder rows go with it: the folder itself and everything nested.
-    const removedFolders = await this.opts.db
-      .delete(folders)
-      .where(
-        and(
-          this.foldersOwnedBy(ownerId),
-          or(eq(folders.path, physical), like(folders.path, `${escapeLike(physical)}/%`)),
-        ),
-      )
-      .returning({ path: folders.path });
-
     const [self] = await this.opts.db
       .select({ path: notes.path })
       .from(notes)
       .where(eq(notes.path, physical))
       .limit(1);
-
-    if (self) {
-      await this.store.remove(physical);
-    } else if (under.length === 0 && removedFolders.length === 0) {
+    const folderRows = await this.opts.db
+      .select({ path: folders.path })
+      .from(folders)
+      .where(
+        and(
+          this.foldersOwnedBy(ownerId),
+          or(eq(folders.path, physical), like(folders.path, `${escapeLike(physical)}/%`)),
+        ),
+      );
+    if (!self && under.length === 0 && folderRows.length === 0) {
       // Neither a note nor a folder with anything in it.
       throw new AppError(`not found: ${path}`, 'NOT_FOUND', 404);
     }
 
+    // Kept before anything goes: a delete that fails halfway leaves notes in
+    // the vault and in the trash, never notes in neither.
+    const taken = await this.snapshot(ownerId, [
+      ...under.map((r) => r.path),
+      ...(self ? [physical] : []),
+    ]);
+    const trashId = await this.trash.keep(ownerId, {
+      path: logical(physical),
+      isFolder: !self || under.length > 0,
+      notes: taken,
+      folders: folderRows.map((r) => logical(r.path)),
+      ...(opts.by ? { by: opts.by } : {}),
+    });
+
+    const removedFolders = await this.dropTrashIfFails(ownerId, trashId, async () => {
+      if (under.length > 0) await this.store.removeMany(under.map((r) => r.path));
+      // The folder rows go with it: the folder itself and everything nested.
+      const gone = await this.opts.db
+        .delete(folders)
+        .where(
+          and(
+            this.foldersOwnedBy(ownerId),
+            or(eq(folders.path, physical), like(folders.path, `${escapeLike(physical)}/%`)),
+          ),
+        )
+        .returning({ path: folders.path });
+      if (self) await this.store.remove(physical);
+      return gone;
+    });
+
     return {
       deleted: [...under.map((r) => r.path), ...(self ? [physical] : [])].map(logical).sort(),
       deletedFolders: removedFolders.map((r) => logical(r.path)).sort(),
+      trashId,
     };
+  }
+
+  /**
+   * Runs a delete whose notes the trash already holds. If it fails before
+   * removing anything, the entry would offer back notes that never left, so
+   * it goes; once something is gone, the entry stays, because it is the only
+   * copy of what went.
+   */
+  private async dropTrashIfFails<T>(
+    ownerId: string,
+    trashId: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      const kept = await this.trash.notePaths(ownerId, trashId);
+      const stillThere = kept ? await this.checksums(ownerId, kept) : new Map();
+      if (kept && stillThere.size === kept.length) {
+        await this.trash.drop(ownerId, trashId).catch(() => undefined);
+      }
+      throw err;
+    }
+  }
+
+  /** Notes as they are stored, logical paths, ready for the trash. */
+  private async snapshot(ownerId: string, physicalPaths: readonly string[]): Promise<TrashedNote[]> {
+    if (physicalPaths.length === 0) return [];
+    const rows = await this.opts.db
+      .select({
+        path: notes.path,
+        title: notes.title,
+        frontmatter: notes.frontmatter,
+        body: notes.body,
+        createdAt: notes.createdAt,
+        updatedAt: notes.updatedAt,
+      })
+      .from(notes)
+      .where(inArray(notes.path, [...physicalPaths]));
+    return rows.map((r) => ({
+      path: this.toLogical(ownerId, r.path),
+      title: r.title,
+      markdown: toMarkdown({ frontmatter: r.frontmatter ?? {}, body: r.body }),
+      createdAt: Number(r.createdAt),
+      updatedAt: Number(r.updatedAt),
+    }));
+  }
+
+  // -- Trash -----------------------------------------------------------------
+
+  /** What this owner's trash holds, newest first. */
+  async listTrash(ownerId: string): Promise<TrashEntry[]> {
+    return this.trash.list(ownerId);
+  }
+
+  /** The notes one trash entry holds, by logical path. */
+  async trashContents(ownerId: string, id: string): Promise<string[]> {
+    const paths = await this.trash.notePaths(ownerId, id);
+    if (!paths) throw new AppError('not in the trash', 'NOT_FOUND', 404);
+    return paths;
+  }
+
+  /**
+   * Put a trash entry back where it was: every note at its path, every folder
+   * the delete removed. Whole or nothing — if a note has been created at one
+   * of those paths since, nothing is restored and the error names them, so
+   * the person can move them first. Links that pointed at the notes resolve
+   * again, as they do for any note created where a link already points.
+   *
+   * Grants removed with a folder are not given back: sharing is the owner's
+   * to decide again.
+   */
+  async restoreFromTrash(
+    ownerId: string,
+    id: string,
+  ): Promise<{ path: string; restored: string[]; folders: string[] }> {
+    const entry = await this.trash.get(ownerId, id);
+    if (!entry) throw new AppError('not in the trash, or it expired', 'NOT_FOUND', 404);
+    const taken = await restoreConflicts(
+      { notes: entry.notes.map((n) => n.path), folders: entry.folders },
+      (p) => this.hasNote(ownerId, p),
+    );
+    if (taken.length > 0) {
+      const shown = taken.slice(0, 5).join(', ') + (taken.length > 5 ? ` and ${taken.length - 5} more` : '');
+      throw new AppError(
+        `Can't restore ${entry.path}: ${shown} ${taken.length === 1 ? 'exists' : 'exist'} again. ` +
+          'Move or rename them first; restoring never overwrites a note.',
+        'ALREADY_EXISTS',
+        409,
+      );
+    }
+    // Claimed first, so a second restore of the same entry at once finds nothing.
+    if (!(await this.trash.drop(ownerId, id))) {
+      throw new AppError('not in the trash, or it expired', 'NOT_FOUND', 404);
+    }
+
+    const parents = new Set<string>(entry.folders);
+    for (const n of entry.notes) {
+      const parent = n.path.split('/').slice(0, -1).join('/');
+      if (parent) parents.add(parent);
+    }
+    for (const folder of [...parents].sort()) await this.ensureFolders(ownerId, folder);
+
+    const restored: string[] = [];
+    const failed: TrashedNote[] = [];
+    for (const n of entry.notes) {
+      try {
+        const saved = await this.store.create(this.toPhysical(ownerId, n.path), n.markdown, ownerId);
+        restored.push(this.toLogical(ownerId, saved.path));
+      } catch {
+        failed.push(n);
+      }
+    }
+    if (failed.length > 0) {
+      // Somebody created one of them in the moment between the check and the
+      // write. What could not go back stays in the trash rather than nowhere.
+      await this.trash.keep(ownerId, {
+        path: entry.path,
+        isFolder: entry.isFolder,
+        notes: failed,
+        folders: [],
+        ...(entry.deletedBy ? { by: { userId: entry.deletedBy, requestedBy: entry.requestedBy } } : {}),
+      });
+    }
+    for (const path of restored) await this.opts.emit?.({ type: 'note.created', ownerId, path });
+    if (failed.length > 0) {
+      throw new AppError(
+        `Restored ${restored.length} of ${entry.notes.length} notes; ${failed
+          .map((n) => n.path)
+          .join(', ')} could not go back and ${failed.length === 1 ? 'is' : 'are'} still in the trash.`,
+        'ALREADY_EXISTS',
+        409,
+      );
+    }
+    return { path: entry.path, restored: restored.sort(), folders: [...parents].sort() };
+  }
+
+  /** Delete one trash entry for good. */
+  async discardFromTrash(ownerId: string, id: string): Promise<void> {
+    if (!(await this.trash.drop(ownerId, id))) {
+      throw new AppError('not in the trash', 'NOT_FOUND', 404);
+    }
+  }
+
+  /** Empty the trash for good. Answers how many entries went. */
+  async emptyTrash(ownerId: string): Promise<number> {
+    return this.trash.empty(ownerId);
   }
 
   /**
