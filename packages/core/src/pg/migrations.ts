@@ -586,6 +586,25 @@ const mentionDelivery: PgMigration = {
   ],
 };
 
+/**
+ * When the mentioned person opened the note, for whoever wrote the mention.
+ *
+ * Nobody recorded reads before this, so a mention already here that was
+ * passed on — handed to an assistant, seen, or emailed — counts as read from
+ * then: it is never handed on again, so left unread it would read "not
+ * opened" forever. One never passed on starts unread and is told as usual.
+ */
+const mentionRead: PgMigration = {
+  name: '0018_pg_mention_read',
+  statements: [
+    `ALTER TABLE user_mentions ADD COLUMN IF NOT EXISTS read_at BIGINT`,
+    `CREATE INDEX IF NOT EXISTS idx_user_mentions_author ON user_mentions (author_id, created_at)`,
+    `UPDATE user_mentions SET read_at = COALESCE(seen_at, delivered_at, emailed_at)
+       WHERE read_at IS NULL
+         AND COALESCE(seen_at, delivered_at, emailed_at) IS NOT NULL`,
+  ],
+};
+
 export const pgMigrations: readonly PgMigration[] = [
   init,
   graphAndAuth,
@@ -604,4 +623,5 @@ export const pgMigrations: readonly PgMigration[] = [
   loginChallenges,
   userMentions,
   mentionDelivery,
+  mentionRead,
 ];

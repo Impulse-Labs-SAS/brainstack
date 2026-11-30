@@ -452,7 +452,10 @@ export const shareRequests = pgTable(
     expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
   },
   (t) => ({
-    permissionValues: check('share_requests_permission_check', sql`permission IN ('read', 'write')`),
+    permissionValues: check(
+      'share_requests_permission_check',
+      sql`permission IN ('read', 'write')`,
+    ),
     ownerIdx: index('idx_share_requests_owner').on(t.ownerId, t.createdAt),
   }),
 );
@@ -653,8 +656,15 @@ export const userMentions = pgTable(
     seenAt: bigint('seen_at', { mode: 'number' }),
     /** When it went out by email, because no assistant had been handed it in time. */
     emailedAt: bigint('emailed_at', { mode: 'number' }),
+    /**
+     * The first time the mentioned person opened the note: in the web app, or
+     * through their assistant's `get_note` / `get_notes`. Whoever wrote the
+     * mention can see it, to know their notice landed.
+     */
+    readAt: bigint('read_at', { mode: 'number' }),
   },
   (t) => ({
     userIdx: index('idx_user_mentions_user').on(t.userId, t.createdAt),
+    authorIdx: index('idx_user_mentions_author').on(t.authorId, t.createdAt),
   }),
 );

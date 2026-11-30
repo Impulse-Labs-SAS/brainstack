@@ -2,6 +2,7 @@
 // Pending mentions reach the assistant on their own, with any answer
 // (`../notices.ts`); these tools are for setting the name and looking back.
 
+import { normalizeNoteKey } from '@brainstack/core';
 import { USERNAME_RULES } from '@brainstack/core/sentinel';
 import { z } from 'zod';
 
@@ -44,13 +45,37 @@ export function registerMentionTools(
     {
       title: 'List my mentions',
       description:
-        'The notes the user was mentioned in with their @username, newest first: who wrote it, the note (path, and ownerId for a shared folder), the line, and when. New mentions are already passed on with any tool answer; use this when the user asks to see them again. Also returns their username.',
-      inputSchema: { limit: z.number().int().min(1).max(50).optional() },
+        'The notes the user was mentioned in with their @username, newest first: who wrote it, the note (path, and ownerId for a shared folder), the line, when, and `readAt` — when they opened the note, or null. New mentions are already passed on with any tool answer; use this when the user asks to see them again. Also returns their username. ' +
+        "With `sent: true`, the mentions the user wrote instead: whom each named, in which note, and `readAt` — when that person first opened the note (in the web app, or through their assistant with get_note), null while unread. Narrow it to one note with `path` (and `ownerId` for a shared folder). Use it to answer whether someone has read a note, or to find notices that have done their job: offer to delete one once everyone it named has read it, and delete only on the user's yes.",
+      inputSchema: {
+        limit: z.number().int().min(1).max(50).optional(),
+        sent: z.boolean().optional(),
+        path: field().min(1).optional(),
+        ownerId: field().min(1).optional(),
+      },
       annotations: { readOnlyHint: true },
     },
-    async ({ limit }) => {
+    async ({ limit, sent, path, ownerId }) => {
       try {
         const userId = requireUserId();
+        const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
+        if (sent) {
+          const rows = await mentions.sent(userId, {
+            ...(path ? { path: normalizeNoteKey(path) } : {}),
+            ...(ownerId ? { ownerId } : {}),
+            limit: limit ?? 20,
+          });
+          return JSON_TEXT({
+            sent: rows.map((m) => ({
+              to: { username: m.to.username, displayName: m.to.displayName },
+              path: m.path,
+              ...(m.ownerId === userId ? {} : { ownerId: m.ownerId }),
+              line: m.snippet,
+              at: iso(m.createdAt),
+              readAt: iso(m.readAt),
+            })),
+          });
+        }
         const [username, recent] = await Promise.all([
           mentions.ensureUsername(userId),
           mentions.recent(userId, limit ?? 20),
@@ -64,7 +89,8 @@ export function registerMentionTools(
               ? { username: m.author.username, displayName: m.author.displayName }
               : null,
             line: m.snippet,
-            at: new Date(m.createdAt).toISOString(),
+            at: iso(m.createdAt),
+            readAt: iso(m.readAt),
           })),
         });
       } catch (err) {
