@@ -606,14 +606,65 @@ const mentionRead: PgMigration = {
 };
 
 /**
+ * The trash, and deletes waiting for approval.
+ *
+ * Every delete keeps what it took in its owner's trash for 30 days
+ * (Sentinel's trash.ts says why); a folder delete an assistant asks for waits
+ * in `delete_requests` until the person approves it.
+ */
+const trash: PgMigration = {
+  name: '0019_pg_trash',
+  statements: [
+    `CREATE TABLE IF NOT EXISTS delete_requests (
+       id            TEXT PRIMARY KEY,
+       user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       owner_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       path          TEXT NOT NULL,
+       notes         INTEGER NOT NULL,
+       requested_by  TEXT,
+       created_at    BIGINT NOT NULL,
+       expires_at    BIGINT NOT NULL
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_delete_requests_user ON delete_requests (user_id, created_at)`,
+    `CREATE TABLE IF NOT EXISTS trash_entries (
+       id            TEXT PRIMARY KEY,
+       owner_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       path          TEXT NOT NULL,
+       is_folder     BOOLEAN NOT NULL,
+       folders       JSONB NOT NULL DEFAULT '[]'::jsonb,
+       note_count    INTEGER NOT NULL,
+       deleted_by    TEXT REFERENCES users(id) ON DELETE SET NULL,
+       requested_by  TEXT,
+       deleted_at    BIGINT NOT NULL,
+       expires_at    BIGINT NOT NULL
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_trash_entries_owner ON trash_entries (owner_id, deleted_at)`,
+    `CREATE INDEX IF NOT EXISTS idx_trash_entries_expires ON trash_entries (expires_at)`,
+    `CREATE TABLE IF NOT EXISTS trash_notes (
+       entry_id      TEXT NOT NULL REFERENCES trash_entries(id) ON DELETE CASCADE,
+       path          TEXT NOT NULL,
+       title         TEXT NOT NULL,
+       markdown      TEXT NOT NULL,
+       created_at    BIGINT NOT NULL,
+       updated_at    BIGINT NOT NULL,
+       CONSTRAINT trash_notes_pkey PRIMARY KEY (entry_id, path)
+     )`,
+  ],
+};
+
+/**
  * Everyone who has written a note's content, in the order they first did.
  * The owner of a folder shared for writing is not its only author, and an
  * assistant reading the note has to know whose words it is reading. Notes
  * already here start with nobody recorded: who wrote them is not known.
  */
 const noteAuthors: PgMigration = {
-  name: '0019_pg_note_authors',
-  statements: [`ALTER TABLE notes ADD COLUMN IF NOT EXISTS authors TEXT[] NOT NULL DEFAULT '{}'`],
+  name: '0020_pg_note_authors',
+  statements: [
+    `ALTER TABLE notes ADD COLUMN IF NOT EXISTS authors TEXT[] NOT NULL DEFAULT '{}'`,
+    // A note in the trash keeps them, so restoring it does not make it anyone else's.
+    `ALTER TABLE trash_notes ADD COLUMN IF NOT EXISTS authors TEXT[] NOT NULL DEFAULT '{}'`,
+  ],
 };
 
 export const pgMigrations: readonly PgMigration[] = [
@@ -635,5 +686,6 @@ export const pgMigrations: readonly PgMigration[] = [
   userMentions,
   mentionDelivery,
   mentionRead,
+  trash,
   noteAuthors,
 ];

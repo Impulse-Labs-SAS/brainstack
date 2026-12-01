@@ -1134,7 +1134,7 @@ export function FileTree() {
       });
       await Promise.all([refresh(), utils.sharing.listMyShares.invalidate()]);
       forgetRecent(notePathToRoute(ref, mine));
-      pushToast('info', `deleted ${target.path}`);
+      pushToast('info', `moved ${target.path} to the trash`);
       // The note on screen went with it.
       if (activeRef && isInside(activeRef, ref)) router.push('/notes');
     } catch (err) {

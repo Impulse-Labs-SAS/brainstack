@@ -195,6 +195,10 @@ export function buildToolContext({
     const report = await applyChanges(notes, userId, changes, {
       ...SAVE,
       linkUnreached,
+      // An assistant's large deletes wait for the person; what it deletes
+      // goes to the trash with its credential named.
+      holdDeletes: true,
+      by: { userId, requestedBy: principal?.clientRef ?? null },
       // A new note nothing links to is linked from the index above it; the
       // index may sit outside a folder shared with the caller, so ask.
       mayWrite: (owner, path) => sharing.canWrite(userId, owner, path),

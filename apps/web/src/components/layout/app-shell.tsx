@@ -12,6 +12,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Trash2,
   type LucideIcon,
 } from 'lucide-react';
 import { usePathname } from 'next/navigation';
@@ -36,6 +37,7 @@ import { SkillDialog } from '@/components/support/skill-dialog';
 const links = [
   { href: '/notes', label: 'Notes', icon: FileText },
   { href: '/graph', label: 'Graph', icon: Network },
+  { href: '/trash', label: 'Trash', icon: Trash2 },
   { href: '/settings/api-keys', label: 'API keys', icon: KeyRound },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
@@ -110,6 +112,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     refetchInterval: 60_000,
   });
   const pendingShares = (shareRequests.data?.length ?? 0) + (moveRequests.data?.length ?? 0);
+  // Likewise a folder delete an assistant asked for, which waits in the trash.
+  const deleteRequests = trpc.trash.listDeleteRequests.useQuery(undefined, {
+    refetchInterval: 60_000,
+  });
+  const pendingDeletes = deleteRequests.data?.length ?? 0;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -133,7 +140,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           />
         )}
         {/*
-          The app's own navigation is four places, so on md+ it is a 48px rail
+          The app's own navigation is five places, so on md+ it is a 48px rail
           of icons rather than a 224px column: what the notes screen needs room
           for is the tree and the note.
         */}
@@ -170,6 +177,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                   {link.href === '/settings' && pendingShares > 0 && (
                     <span
                       aria-label={`${pendingShares} share request${pendingShares === 1 ? '' : 's'} waiting`}
+                      className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent"
+                    />
+                  )}
+                  {link.href === '/trash' && pendingDeletes > 0 && (
+                    <span
+                      aria-label={`${pendingDeletes} delete request${pendingDeletes === 1 ? '' : 's'} waiting`}
                       className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent"
                     />
                   )}

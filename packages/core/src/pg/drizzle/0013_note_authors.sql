@@ -1,1 +1,0 @@
-ALTER TABLE "notes" ADD COLUMN "authors" text[] DEFAULT '{}'::text[] NOT NULL;
