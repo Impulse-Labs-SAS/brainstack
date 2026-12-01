@@ -64,6 +64,7 @@ describe('SharingService — canRead/canWrite', () => {
       sharedWithUserId: 'alice',
       folderPath: 'proyectos',
       grantedBy: 'owner',
+      accepted: true,
       permission: 'write',
     });
     expect(await svc.canRead('alice', 'owner', 'proyectos/x.md')).toBe(true);
@@ -79,6 +80,7 @@ describe('SharingService — canRead/canWrite', () => {
       sharedWithUserId: 'alice',
       folderPath: 'proyectos',
       grantedBy: 'owner',
+      accepted: true,
     });
     expect(await svc.canWrite('alice', 'owner', 'proyectos/x.md')).toBe(false);
 
@@ -87,6 +89,7 @@ describe('SharingService — canRead/canWrite', () => {
       sharedWithUserId: 'alice',
       folderPath: 'proyectos',
       grantedBy: 'owner',
+      accepted: true,
       permission: 'write',
     });
 
@@ -100,6 +103,7 @@ describe('SharingService — canRead/canWrite', () => {
       sharedWithUserId: 'alice',
       folderPath: 'proyectos',
       grantedBy: 'owner',
+      accepted: true,
       permission: 'read',
     });
     expect(await svc.canWrite('alice', 'owner', 'proyectos/x.md')).toBe(false);
@@ -112,6 +116,7 @@ describe('SharingService — canRead/canWrite', () => {
       sharedWithUserId: 'alice',
       folderPath: 'proyectos',
       grantedBy: 'owner',
+      accepted: true,
       permission: 'read',
     });
     await svc.grant({
@@ -119,6 +124,7 @@ describe('SharingService — canRead/canWrite', () => {
       sharedWithUserId: 'alice',
       folderPath: 'proyectos/abierto',
       grantedBy: 'owner',
+      accepted: true,
       permission: 'write',
     });
 
@@ -135,6 +141,7 @@ describe('SharingService — canRead/canWrite', () => {
       sharedWithUserId: 'alice',
       folderPath: 'proyectos',
       grantedBy: 'owner',
+      accepted: true,
       permission: 'write',
     });
     await svc.grant({
@@ -142,6 +149,7 @@ describe('SharingService — canRead/canWrite', () => {
       sharedWithUserId: 'bob',
       folderPath: 'proyectos',
       grantedBy: 'owner',
+      accepted: true,
     });
 
     const roots = await svc.listSharedRoots('alice');
@@ -158,6 +166,7 @@ describe('SharingService — canRead/canWrite', () => {
       sharedWithUserId: 'alice',
       folderPath: 'proyectos',
       grantedBy: 'owner',
+      accepted: true,
     });
     expect(await svc.canRead('alice', 'owner', 'proyectos/x.md')).toBe(true);
     expect(await svc.canRead('alice', 'owner', 'proyectos/sub/y.md')).toBe(true);
@@ -179,6 +188,7 @@ describe("SharingService — writes that name somebody else's shared folder", ()
       sharedWithUserId: 'alice',
       folderPath: 'impulse-labs',
       grantedBy: 'owner',
+      accepted: true,
     });
   });
 
@@ -233,12 +243,14 @@ describe('SharingService — grant / revoke', () => {
       sharedWithUserId: 'alice',
       folderPath: 'p',
       grantedBy: 'owner',
+      accepted: true,
     });
     const id2 = await svc.grant({
       ownerId: 'owner',
       sharedWithUserId: 'alice',
       folderPath: '/p/',
       grantedBy: 'owner',
+      accepted: true,
     });
     expect(id1).toBe(id2);
   });
@@ -250,6 +262,7 @@ describe('SharingService — grant / revoke', () => {
         sharedWithUserId: 'alice',
         folderPath: '/',
         grantedBy: 'owner',
+        accepted: true,
       }),
     ).rejects.toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }));
     await expect(
@@ -258,6 +271,7 @@ describe('SharingService — grant / revoke', () => {
         sharedWithUserId: 'owner',
         folderPath: 'x',
         grantedBy: 'owner',
+        accepted: true,
       }),
     ).rejects.toThrow(expect.objectContaining({ code: 'INVALID_INPUT' }));
   });
@@ -268,6 +282,7 @@ describe('SharingService — grant / revoke', () => {
       sharedWithUserId: 'alice',
       folderPath: 'p',
       grantedBy: 'owner',
+      accepted: true,
     });
     expect(await svc.canRead('alice', 'owner', 'p/x.md')).toBe(true);
     await svc.revoke({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'p' });
@@ -332,6 +347,7 @@ describe('SharingService.revokeByEmail', () => {
       sharedWithUserId: 'alice',
       folderPath: 'proj',
       grantedBy: 'owner',
+      accepted: true,
     });
     await svc.revokeByEmail({ ownerId: 'owner', email: 'A@X.com', folderPath: 'proj' });
     expect(await svc.canRead('alice', 'owner', 'proj/x.md')).toBe(false);
@@ -367,6 +383,7 @@ describe('SharingService — listing', () => {
       sharedWithUserId: 'alice',
       folderPath: 'p',
       grantedBy: 'owner',
+      accepted: true,
     });
     const out = await svc.listSharedRoots('alice');
     expect(out).toHaveLength(1);
@@ -383,12 +400,14 @@ describe('SharingService — listing', () => {
       sharedWithUserId: 'alice',
       folderPath: 'p',
       grantedBy: 'owner',
+      accepted: true,
     });
     await svc.grant({
       ownerId: 'owner',
       sharedWithUserId: 'bob',
       folderPath: 'p',
       grantedBy: 'owner',
+      accepted: true,
     });
     const out = await svc.listMyShares('owner');
     expect(out).toHaveLength(2);
@@ -404,6 +423,7 @@ describe('SharingService.revokeUnder', () => {
         sharedWithUserId: 'alice',
         folderPath,
         grantedBy: 'owner',
+        accepted: true,
       });
     }
 
@@ -418,6 +438,7 @@ describe('SharingService.revokeUnder', () => {
         sharedWithUserId: 'alice',
         folderPath,
         grantedBy: 'owner',
+        accepted: true,
       });
     }
 
@@ -436,6 +457,7 @@ describe('SharingService.revokeUnder', () => {
       sharedWithUserId: 'alice',
       folderPath: 'Gondor',
       grantedBy: 'otro',
+      accepted: true,
     });
 
     expect(await svc.revokeUnder({ ownerId: 'owner', folderPath: 'Gondor' })).toBe(0);
@@ -465,43 +487,44 @@ describe('SharingService.revokeUnder', () => {
 
 describe('SharingService — leaving and blocking', () => {
   it('a recipient can leave a folder, and what is nested in it', async () => {
-    await svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'Inbox', grantedBy: 'owner' });
-    await svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'Inbox/sub', grantedBy: 'owner' });
+    await svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'Inbox', grantedBy: 'owner', accepted: true });
+    await svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'Inbox/sub', grantedBy: 'owner', accepted: true });
     await svc.leave({ userId: 'alice', ownerId: 'owner', folderPath: 'Inbox' });
     expect(await svc.listSharedRoots('alice')).toEqual([]);
   });
 
   it('blocking leaves every share from that person and refuses new ones', async () => {
-    await svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'Inbox', grantedBy: 'owner' });
-    await svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'ideas', grantedBy: 'owner' });
+    await svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'Inbox', grantedBy: 'owner', accepted: true });
+    await svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'ideas', grantedBy: 'owner', accepted: true });
     await svc.leave({ userId: 'alice', ownerId: 'owner', folderPath: 'Inbox', block: true });
 
     expect(await svc.listSharedRoots('alice')).toEqual([]);
     await expect(
-      svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'other', grantedBy: 'owner' }),
+      svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'other', grantedBy: 'owner', accepted: true }),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(await svc.listBlocked('alice')).toMatchObject([{ ownerId: 'owner', email: 'o@x.com' }]);
 
     await svc.unblock('alice', 'owner');
     await expect(
-      svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'other', grantedBy: 'owner' }),
+      svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath: 'other', grantedBy: 'owner', accepted: true }),
     ).resolves.toEqual(expect.any(String));
   });
 
   it('a share nobody asked for no longer blocks the recipient once left', async () => {
-    await svc.grant({ ownerId: 'bob', sharedWithUserId: 'alice', folderPath: 'Inbox', grantedBy: 'bob' });
+    await svc.grant({ ownerId: 'bob', sharedWithUserId: 'alice', folderPath: 'Inbox', grantedBy: 'bob', accepted: true });
     await expect(svc.assertNotShadowingShare('alice', 'Inbox/note.md')).rejects.toBeTruthy();
     await svc.leave({ userId: 'alice', ownerId: 'bob', folderPath: 'Inbox', block: true });
     await expect(svc.assertNotShadowingShare('alice', 'Inbox/note.md')).resolves.toBeUndefined();
   });
 
   it('re-granting changes the permission in one row', async () => {
-    const a = await svc.grant({ ownerId: 'owner', sharedWithUserId: 'bob', folderPath: 'p', grantedBy: 'owner' });
+    const a = await svc.grant({ ownerId: 'owner', sharedWithUserId: 'bob', folderPath: 'p', grantedBy: 'owner', accepted: true });
     const b = await svc.grant({
       ownerId: 'owner',
       sharedWithUserId: 'bob',
       folderPath: 'p',
       grantedBy: 'owner',
+      accepted: true,
       permission: 'write',
     });
     expect(b).toBe(a);
@@ -518,5 +541,85 @@ describe('SharingService — share requests', () => {
     expect(await svc.takeShareRequest('alice', id)).toBeNull();
     expect(await svc.takeShareRequest('owner', id)).toMatchObject({ folderPath: 'proj' });
     expect(await svc.takeShareRequest('owner', id)).toBeNull();
+  });
+});
+
+describe('SharingService — a share waits for its recipient', () => {
+  const share = (folderPath: string, extra: { accepted?: boolean; permission?: 'read' | 'write' } = {}) =>
+    svc.grant({ ownerId: 'owner', sharedWithUserId: 'alice', folderPath, grantedBy: 'owner', ...extra });
+
+  it('gives nothing until it is accepted', async () => {
+    await share('Orbit');
+    expect(await svc.canRead('alice', 'owner', 'Orbit/plan.md')).toBe(false);
+    expect(await svc.listSharedRoots('alice')).toEqual([]);
+    expect(await svc.findShadowedShare('alice', 'Orbit/plan.md')).toBeNull();
+    expect(await svc.readersOf('owner', 'Orbit/plan.md')).toEqual(['owner']);
+    expect(await svc.listPendingShares('alice')).toMatchObject([
+      { folderPath: 'Orbit', ownerId: 'owner', ownerEmail: 'o@x.com' },
+    ]);
+    expect(await svc.listMyShares('owner')).toMatchObject([{ folderPath: 'Orbit', pending: true }]);
+
+    await svc.acceptShare({ userId: 'alice', ownerId: 'owner', folderPath: 'Orbit' });
+    expect(await svc.canRead('alice', 'owner', 'Orbit/plan.md')).toBe(true);
+    expect(await svc.listPendingShares('alice')).toEqual([]);
+    expect(await svc.listMyShares('owner')).toMatchObject([{ folderPath: 'Orbit', pending: false }]);
+  });
+
+  it('starts accepted when the recipient took it themselves', async () => {
+    await share('Orbit', { accepted: true });
+    expect(await svc.canRead('alice', 'owner', 'Orbit/plan.md')).toBe(true);
+  });
+
+  it('starts accepted from someone the recipient already accepted a folder from', async () => {
+    await share('Orbit', { accepted: true });
+    await share('Ledger');
+    expect(await svc.canRead('alice', 'owner', 'Ledger/x.md')).toBe(true);
+    // Not from anybody else.
+    await svc.grant({ ownerId: 'bob', sharedWithUserId: 'alice', folderPath: 'Atlas', grantedBy: 'bob' });
+    expect(await svc.canRead('alice', 'bob', 'Atlas/x.md')).toBe(false);
+  });
+
+  it('accepting one accepts what else the same person had waiting', async () => {
+    await share('Orbit');
+    await share('Ledger');
+    await svc.acceptShare({ userId: 'alice', ownerId: 'owner', folderPath: 'Orbit' });
+    expect(await svc.canRead('alice', 'owner', 'Ledger/x.md')).toBe(true);
+  });
+
+  it('a change of permission neither accepts it nor takes the acceptance back', async () => {
+    await share('Orbit');
+    await share('Orbit', { permission: 'write' });
+    expect(await svc.canRead('alice', 'owner', 'Orbit/x.md')).toBe(false);
+    await svc.acceptShare({ userId: 'alice', ownerId: 'owner', folderPath: 'Orbit' });
+    await share('Orbit', { permission: 'read' });
+    expect(await svc.canRead('alice', 'owner', 'Orbit/x.md')).toBe(true);
+  });
+
+  it('turning it down removes it; the owner can share it again', async () => {
+    await share('Orbit');
+    await svc.declineShare({ userId: 'alice', ownerId: 'owner', folderPath: 'Orbit' });
+    expect(await svc.listPendingShares('alice')).toEqual([]);
+    expect(await svc.listMyShares('owner')).toEqual([]);
+    await share('Orbit');
+    expect(await svc.listPendingShares('alice')).toHaveLength(1);
+  });
+
+  it('only a waiting share can be answered, and only by its recipient', async () => {
+    await share('Orbit');
+    await expect(
+      svc.acceptShare({ userId: 'bob', ownerId: 'owner', folderPath: 'Orbit' }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await svc.acceptShare({ userId: 'alice', ownerId: 'owner', folderPath: 'Orbit' });
+    await expect(
+      svc.declineShare({ userId: 'alice', ownerId: 'owner', folderPath: 'Orbit' }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it("is handed to the recipient's assistant once", async () => {
+    await share('Orbit');
+    expect(await svc.takeShareNotices('alice')).toMatchObject([{ folderPath: 'Orbit' }]);
+    expect(await svc.takeShareNotices('alice')).toEqual([]);
+    // Still listed for whoever asks.
+    expect(await svc.listPendingShares('alice')).toHaveLength(1);
   });
 });

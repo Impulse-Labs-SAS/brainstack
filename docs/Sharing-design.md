@@ -252,6 +252,27 @@ El backend cubre esta política en:
 - `sharing.revoke({ folderPath, sharedWithUserId })` elimina la row de `folder_shares`.
 - `sharing.revokeInvite({ inviteId })` marca `revoked_at` y el token deja de funcionar.
 
+### A share waits for its recipient
+
+A grant nobody asked the recipient about — the one an owner approves after their
+assistant asked for it with `share_folder` — starts pending (`accepted_at` null).
+A pending grant gives nothing: `SharingService` reads only accepted grants, so its
+notes stay out of the recipient's tree, searches, `gather_context`, reads and
+mentions. Otherwise anyone with an account could put notes in front of somebody
+else's assistant just by knowing their address.
+
+- Accepting an invitation creates the grant already accepted: opening it was the
+  recipient's yes.
+- A grant from someone the recipient already accepted a folder from starts
+  accepted, and accepting one accepts whatever else that person had waiting.
+- Changing the permission never accepts a grant nor takes the acceptance back.
+- The recipient's assistant is told once (`announced_at`), as JSON after a tool's
+  answer, with only who shared which folder; it answers with `respond_to_share`
+  after the user says yes or no. Accepting only widens what the user reads and
+  can be undone by leaving, so it does not need the web app. The web app has
+  the same choice under Settings → Sharing.
+- Declining deletes the grant; the owner sees "not accepted yet" until then.
+
 ## 12. UX frontend
 
 Todo lo siguiente está gated por `useDeployment().features.sharing === true`.

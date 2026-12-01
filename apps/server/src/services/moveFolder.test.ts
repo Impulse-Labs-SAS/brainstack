@@ -149,6 +149,7 @@ describe('NoteService.move — los shares siguen a la carpeta', () => {
       sharedWithUserId: 'invitado',
       folderPath,
       grantedBy: 'u1',
+      accepted: true,
       permission,
     });
   };
@@ -253,6 +254,7 @@ describe('shares on a folder implied only by its notes', () => {
       sharedWithUserId: 'u2',
       folderPath: 'drafts',
       grantedBy: 'u1',
+      accepted: true,
     });
 
     await notes2.remove('u1', 'drafts', { recursive: true });

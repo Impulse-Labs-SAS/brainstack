@@ -226,6 +226,7 @@ describe('moveAcrossVaults y los shares que quedaban atrás', () => {
       sharedWithUserId: 'sam',
       folderPath: 'Gondor',
       grantedBy: 'frodo',
+      accepted: true,
       permission: 'write',
     });
 
@@ -248,6 +249,7 @@ describe('moveAcrossVaults y los shares que quedaban atrás', () => {
       sharedWithUserId: 'sam',
       folderPath: 'Gondor/App',
       grantedBy: 'frodo',
+      accepted: true,
       permission: 'write',
     });
 
@@ -270,6 +272,7 @@ describe('moveAcrossVaults y los shares que quedaban atrás', () => {
       sharedWithUserId: 'sam',
       folderPath: 'Gondor',
       grantedBy: 'frodo',
+      accepted: true,
       permission: 'write',
     });
 
@@ -292,6 +295,7 @@ describe('moveAcrossVaults y los shares que quedaban atrás', () => {
       sharedWithUserId: 'sam',
       folderPath: 'Gondor',
       grantedBy: 'frodo',
+      accepted: true,
       permission: 'write',
     });
 
