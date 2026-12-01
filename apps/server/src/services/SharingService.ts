@@ -14,7 +14,15 @@ import { pgSchema, type PgDb } from '@brainstack/core/pg';
 import { AppError } from '../lib/errors.js';
 import type { EmitEvent } from './events.js';
 
-const { folderShares, folderShareInvites, moveRequests, shareBlocks, shareRequests, users } =
+const {
+  deleteRequests,
+  folderShares,
+  folderShareInvites,
+  moveRequests,
+  shareBlocks,
+  shareRequests,
+  users,
+} =
   pgSchema;
 
 /** How long a share an assistant asked for waits for the owner. */
@@ -1060,6 +1068,106 @@ export class SharingService {
         fromPath: moveRequests.fromPath,
         toOwnerId: moveRequests.toOwnerId,
         toPath: moveRequests.toPath,
+      });
+    return row ?? null;
+  }
+
+  /**
+   * Ask, for `userId`, to delete a folder with notes in it in `ownerId`'s
+   * vault — what an assistant does instead of deleting it (Sentinel's
+   * trash.ts says which deletes wait). Nothing is deleted until that person
+   * approves it in the web app with a signed-in session.
+   *
+   * Asking again for the same delete renews the request.
+   */
+  async requestDelete(params: {
+    userId: string;
+    ownerId: string;
+    path: string;
+    notes: number;
+    requestedBy?: string | null;
+  }): Promise<{ id: string; expiresAt: number }> {
+    const now = this.now();
+    const expiresAt = now + SHARE_REQUEST_TTL_MS;
+    const pending = await this.listDeleteRequests(params.userId);
+    const same = pending.find((r) => r.ownerId === params.ownerId && r.path === params.path);
+    if (same) {
+      await this.opts.db
+        .update(deleteRequests)
+        .set({ createdAt: now, expiresAt, notes: params.notes })
+        .where(eq(deleteRequests.id, same.id));
+      return { id: same.id, expiresAt };
+    }
+    if (pending.length >= MAX_PENDING_MOVE_REQUESTS) {
+      throw new AppError(
+        'too many deletes are waiting for approval; ask the user to review them first',
+        'RATE_LIMITED',
+        429,
+      );
+    }
+    const id = nanoid();
+    await this.opts.db.insert(deleteRequests).values({
+      id,
+      userId: params.userId,
+      ownerId: params.ownerId,
+      path: params.path,
+      notes: params.notes,
+      requestedBy: params.requestedBy ?? null,
+      createdAt: now,
+      expiresAt,
+    });
+    return { id, expiresAt };
+  }
+
+  /** Deletes still waiting for this person, newest first. */
+  async listDeleteRequests(userId: string): Promise<
+    Array<{
+      id: string;
+      ownerId: string;
+      path: string;
+      notes: number;
+      requestedBy: string | null;
+      createdAt: number;
+      expiresAt: number;
+    }>
+  > {
+    const rows = await this.opts.db
+      .select()
+      .from(deleteRequests)
+      .where(and(eq(deleteRequests.userId, userId), gt(deleteRequests.expiresAt, this.now())))
+      .orderBy(desc(deleteRequests.createdAt));
+    return rows.map((r) => ({
+      id: r.id,
+      ownerId: r.ownerId,
+      path: r.path,
+      notes: r.notes,
+      requestedBy: r.requestedBy,
+      createdAt: Number(r.createdAt),
+      expiresAt: Number(r.expiresAt),
+    }));
+  }
+
+  /**
+   * Remove a pending delete and hand it back, for the caller to act on.
+   * Claimed in one statement, so approving twice at once acts once.
+   */
+  async takeDeleteRequest(
+    userId: string,
+    id: string,
+  ): Promise<{ ownerId: string; path: string; requestedBy: string | null } | null> {
+    const [row] = await this.opts.db
+      .delete(deleteRequests)
+      .where(
+        and(
+          eq(deleteRequests.id, id),
+          eq(deleteRequests.userId, userId),
+          gt(deleteRequests.expiresAt, this.now()),
+        ),
+      )
+      .returning({
+        ownerId: deleteRequests.ownerId,
+        path: deleteRequests.path,
+        requestedBy: deleteRequests.requestedBy,
       });
     return row ?? null;
   }

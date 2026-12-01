@@ -21,6 +21,7 @@ import { SharingService } from '../services/SharingService.js';
 import { TotpService } from '../services/TotpService.js';
 import { createTestDatabase, type TestDatabase } from '../services/testDb.js';
 import { InviteService } from '../services/InviteService.js';
+import { approveDeleteRequest } from '../services/deleteRequests.js';
 import { approveMoveRequest } from '../services/moveRequests.js';
 import { approveShareRequest } from '../services/shareRequests.js';
 
@@ -1179,22 +1180,98 @@ describe('leer un path que cae bajo una carpeta compartida, sin decir de quién'
 });
 
 describe('delete', () => {
-  it('answers with what it deleted, a note at a time or a whole folder', async () => {
+  it('puts a note in the trash and says what it deleted', async () => {
     const client = await clientFor(OWNER.id);
     await call(client, 'create_note', { path: 'Work/one.md', content: 'one' });
-    await call(client, 'create_note', { path: 'Work/sub/two.md', content: 'two' });
     await call(client, 'create_note', { path: 'Work/three.md', content: 'three' });
 
     const single = await call(client, 'delete', { path: 'Work/three.md' });
     expect(single.error).toBeUndefined();
-    expect(single.value).toEqual({ deleted: ['Work/three.md'], deletedFolders: [] });
+    expect(single.value).toMatchObject({
+      deleted: ['Work/three.md'],
+      deletedFolders: [],
+      inTrash: true,
+    });
+    const notes = new NoteService({ db: database.db });
+    expect(await notes.hasNote(OWNER.id, 'Work/three.md')).toBe(false);
+    expect(await notes.listTrash(OWNER.id)).toMatchObject([
+      { path: 'Work/three.md', isFolder: false, noteCount: 1, deletedBy: OWNER.id },
+    ]);
+  });
 
-    const folder = await call(client, 'delete', { path: 'Work', recursive: true });
-    expect(folder.error).toBeUndefined();
-    expect(folder.value).toMatchObject({ deleted: ['Work/one.md', 'Work/sub/two.md'] });
-    expect((folder.value as { deletedFolders: string[] }).deletedFolders).toEqual(
-      expect.arrayContaining(['Work', 'Work/sub']),
+  it('asks before deleting a folder with notes in it, and deletes it once approved', async () => {
+    const client = await clientFor(OWNER.id, { appOrigin: 'https://brain.example.com' });
+    await call(client, 'create_note', { path: 'Work/one.md', content: 'one' });
+    await call(client, 'create_note', { path: 'Work/sub/two.md', content: 'two' });
+
+    const asked = await call(client, 'delete', { path: 'Work', recursive: true });
+    expect(asked.error).toBeUndefined();
+    const value = asked.value as { status: string; requestId: string; approveUrl: string };
+    expect(value).toMatchObject({ status: 'pending_approval', wouldDelete: { path: 'Work', notes: 2 } });
+    expect(value.approveUrl).toBe(`https://brain.example.com/trash?delete=${value.requestId}`);
+
+    const notes = new NoteService({ db: database.db });
+    expect(await notes.hasNote(OWNER.id, 'Work/one.md')).toBe(true);
+    expect(await sharing.listDeleteRequests(OWNER.id)).toMatchObject([
+      { path: 'Work', notes: 2, ownerId: OWNER.id },
+    ]);
+
+    const done = await approveDeleteRequest({ sharing, notes }, OWNER.id, value.requestId);
+    expect(done.deleted).toEqual(['Work/one.md', 'Work/sub/two.md']);
+    expect(await notes.hasNote(OWNER.id, 'Work/one.md')).toBe(false);
+    expect(await notes.listTrash(OWNER.id)).toMatchObject([
+      { path: 'Work', isFolder: true, noteCount: 2 },
+    ]);
+    // Approved once; a second tap finds nothing.
+    await expect(
+      approveDeleteRequest({ sharing, notes }, OWNER.id, value.requestId),
+    ).rejects.toThrow(/no such delete request/);
+  });
+
+  it('only the person it was asked for can approve it', async () => {
+    const client = await clientFor(OWNER.id);
+    await call(client, 'create_note', { path: 'Work/one.md', content: 'one' });
+    const asked = await call(client, 'delete', { path: 'Work', recursive: true });
+    const { requestId } = asked.value as { requestId: string };
+    const notes = new NoteService({ db: database.db });
+    await expect(approveDeleteRequest({ sharing, notes }, FRODO.id, requestId)).rejects.toThrow(
+      /no such delete request/,
     );
+    expect(await notes.hasNote(OWNER.id, 'Work/one.md')).toBe(true);
+  });
+
+  it('deletes an empty folder without asking', async () => {
+    const client = await clientFor(OWNER.id);
+    await call(client, 'create_folder', { path: 'Empty' });
+    const gone = await call(client, 'delete', { path: 'Empty', recursive: true });
+    expect(gone.value).toMatchObject({ deleted: [], deletedFolders: ['Empty'], inTrash: true });
+  });
+
+  it('a plan may not delete a folder, nor more than ten notes at once', async () => {
+    const client = await clientFor(OWNER.id);
+    for (let i = 0; i < 11; i++) {
+      await call(client, 'create_note', { path: `Work/n${i}.md`, content: `n${i}` });
+    }
+    const folder = await call(client, 'apply_changes', {
+      changes: [{ action: 'delete', path: 'Work', recursive: true }],
+    });
+    expect(folder.value).toMatchObject({
+      saved: false,
+      results: [{ status: 'failed', error: { code: 'APPROVAL_REQUIRED' } }],
+    });
+
+    const many = await call(client, 'apply_changes', {
+      changes: Array.from({ length: 11 }, (_, i) => ({ action: 'delete', path: `Work/n${i}.md` })),
+    });
+    expect(many.value).toMatchObject({ saved: false });
+    const notes = new NoteService({ db: database.db });
+    expect(await notes.notesUnder(OWNER.id, 'Work')).toHaveLength(11);
+
+    const ten = await call(client, 'apply_changes', {
+      changes: Array.from({ length: 10 }, (_, i) => ({ action: 'delete', path: `Work/n${i}.md` })),
+    });
+    expect(ten.value).toMatchObject({ saved: true });
+    expect(await notes.listTrash(OWNER.id)).toHaveLength(10);
   });
 });
 

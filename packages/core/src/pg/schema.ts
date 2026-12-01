@@ -503,6 +503,87 @@ export const moveRequests = pgTable(
   }),
 );
 
+/**
+ * A delete an assistant asked for that is too large to run on its word — a
+ * folder with notes in it — waiting for the person who asked it (`userId`) to
+ * approve it in the web app. Nothing is deleted until then.
+ */
+export const deleteRequests = pgTable(
+  'delete_requests',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    ownerId: text('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Logical path in `owner_id`'s vault. */
+    path: text('path').notNull(),
+    /** Notes the delete would have taken when it was asked, for the person to see. */
+    notes: integer('notes').notNull(),
+    /** Which credential asked: an API key name or an OAuth client, for the person to see. */
+    requestedBy: text('requested_by'),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+  },
+  (t) => ({
+    userIdx: index('idx_delete_requests_user').on(t.userId, t.createdAt),
+  }),
+);
+
+/**
+ * One delete, kept in its owner's trash: a note, or a folder with what was in
+ * it. Restored whole, discarded by the owner, or purged once `expires_at`
+ * passes. The notes themselves are in `trash_notes`.
+ */
+export const trashEntries = pgTable(
+  'trash_entries',
+  {
+    id: text('id').primaryKey(),
+    /** Whose vault it was deleted from, and whose trash it is in. */
+    ownerId: text('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Logical path that was deleted: the note, or the folder. */
+    path: text('path').notNull(),
+    isFolder: boolean('is_folder').notNull(),
+    /** Folders the delete removed, logical paths, so a restore stands them again. */
+    folders: jsonb('folders').notNull().$type<string[]>().default([]),
+    noteCount: integer('note_count').notNull(),
+    /** Who deleted it. Null once their account is gone. */
+    deletedBy: text('deleted_by').references(() => users.id, { onDelete: 'set null' }),
+    /** The assistant that deleted it, by credential, when one did. */
+    requestedBy: text('requested_by'),
+    deletedAt: bigint('deleted_at', { mode: 'number' }).notNull(),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+  },
+  (t) => ({
+    ownerIdx: index('idx_trash_entries_owner').on(t.ownerId, t.deletedAt),
+    expiresIdx: index('idx_trash_entries_expires').on(t.expiresAt),
+  }),
+);
+
+/** A note in the trash, exactly as it was stored. */
+export const trashNotes = pgTable(
+  'trash_notes',
+  {
+    entryId: text('entry_id')
+      .notNull()
+      .references(() => trashEntries.id, { onDelete: 'cascade' }),
+    /** Logical path in the entry owner's vault. */
+    path: text('path').notNull(),
+    title: text('title').notNull(),
+    /** The whole note, frontmatter included, as a restore writes it back. */
+    markdown: text('markdown').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ name: 'trash_notes_pkey', columns: [t.entryId, t.path] }),
+  }),
+);
+
 /** Someone a user no longer accepts shares from. */
 export const shareBlocks = pgTable(
   'share_blocks',
