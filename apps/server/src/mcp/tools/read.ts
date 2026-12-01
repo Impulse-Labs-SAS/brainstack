@@ -43,7 +43,7 @@ export function registerReadTools(
     toMcpError,
     requireUserId,
     readOwner,
-    ownership,
+    provenanceOf,
     sizeNotice,
     OWNER_ARG,
   } = ctx;
@@ -86,7 +86,9 @@ export function registerReadTools(
           sharedScopes,
         );
         logger.debug({ query, hits: hits.length, scope: effectiveScope }, 'search_brain');
-        return JSON_TEXT(hits);
+        // A snippet is somebody's words too: say whose before it.
+        const told = await provenanceOf(hits.map((h) => ({ ownerId: h.ownerId, path: h.path })));
+        return JSON_TEXT(hits.map((h, i) => ({ ...told[i], ...h })));
       } catch (err) {
         return toMcpError(err);
       }
@@ -109,7 +111,10 @@ export function registerReadTools(
         // Whose words these are comes before the words: a shared note can be
         // written by anyone with access to the folder, and reads back with the
         // same weight as the user's own unless the assistant is told first.
-        return JSON_TEXT({ ...ownership(owner), ...note, ...sizeNotice(note.body) });
+        // Not whose vault it is but who wrote it: in a folder the user shared
+        // for writing, a collaborator's note sits in the user's own vault.
+        const [told] = await provenanceOf([{ ownerId: owner, path: note.path }]);
+        return JSON_TEXT({ ...told, ...note, ...sizeNotice(note.body) });
       } catch (err) {
         return toMcpError(err);
       }
@@ -137,17 +142,25 @@ export function registerReadTools(
               const owner = await readOwner(path, ownerId);
               const note = await notes.get(owner, path);
               if (principal?.userId) await mentions?.markRead(principal.userId, owner, [note.path]);
-              return { ...ownership(owner), ...note, ...sizeNotice(note.body) };
+              return { owner, ...note, ...sizeNotice(note.body) };
             } catch (err) {
               if (!toAppError(err)) logger.error({ err }, 'get_notes read failed');
               return { path, ...(ownerId ? { ownerId } : {}), error: describeError(err) };
             }
           }),
         );
+        // Whose words each note is, in one lookup for all of them, ahead of it.
+        const opened = read.filter(
+          (n): n is Extract<(typeof read)[number], { body: string }> => 'body' in n,
+        );
+        const told = await provenanceOf(opened.map((n) => ({ ownerId: n.owner, path: n.path })));
+        const toldFor = new Map(opened.map((n, i) => [n, told[i]!]));
         let room = MAX_NOTES_READ_CHARS;
         return JSON_TEXT(
-          read.map((note) => {
-            if (!('body' in note)) return note;
+          read.map((entry) => {
+            if (!('body' in entry)) return entry;
+            const { owner: _owner, ...rest } = entry;
+            const note = { ...toldFor.get(entry), ...rest };
             if (note.body.length <= room) {
               room -= note.body.length;
               return note;
@@ -363,7 +376,15 @@ export function registerReadTools(
           text: input.text,
           result,
         });
-        return JSON_TEXT(result);
+        // Each note says whose words it is before its excerpt. The history
+        // keeps the crawl as it ran; who wrote what is read when it is shown.
+        const told = await provenanceOf(
+          result.notes.map((n) => ({ ownerId: n.ownerId ?? userId, path: n.path })),
+        );
+        return JSON_TEXT({
+          ...result,
+          notes: result.notes.map((n, i) => ({ ...told[i], ...n })),
+        });
       } catch (err) {
         return toMcpError(err);
       }

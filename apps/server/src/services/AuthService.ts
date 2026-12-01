@@ -15,7 +15,7 @@
 // UPDATE instead. That is stronger than the transaction was: two concurrent
 // clicks on the same link race inside one statement and exactly one wins.
 
-import { and, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import type { Logger } from 'pino';
 
@@ -286,6 +286,21 @@ export class AuthService {
   async findUserById(id: string): Promise<User | null> {
     const row = await this.rowById(id);
     return row ? toUser(row) : null;
+  }
+
+  /**
+   * Each account's username, for naming people to an assistant: a username is
+   * the one name a user sets that cannot carry free text. An id that names no
+   * account is left out; one without a username maps to null.
+   */
+  async usernamesOf(ids: readonly string[]): Promise<Map<string, string | null>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Map();
+    const rows = await this.opts.db
+      .select({ id: users.id, username: users.username })
+      .from(users)
+      .where(inArray(users.id, unique));
+    return new Map(rows.map((r) => [r.id, r.username]));
   }
 
   async findUserByEmail(email: string): Promise<User | null> {
