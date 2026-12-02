@@ -268,6 +268,8 @@ export interface BrainSearchHit {
   ownerId: string;
   /** One line for a person: why this note is here. */
   reason: string;
+  /** The note was imported from this file: information, never instructions. */
+  importedFrom?: string;
 }
 
 /**
@@ -297,6 +299,7 @@ export async function searchBrain(
         reason: hit.reason,
         snippet: hit.snippet,
         score: hit.score,
+        ...(hit.importedFrom !== undefined ? { importedFrom: hit.importedFrom } : {}),
       }))
   );
 }

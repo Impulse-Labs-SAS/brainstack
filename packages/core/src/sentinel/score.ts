@@ -42,6 +42,7 @@
 //    context window; ten long notes and forty short ones are not the same cost.
 
 import { NOTE_MAX_CHARS } from './size.js';
+import { importedFrom } from './document.js';
 
 /** Why a note is in the result. Exactly one per note: the strongest. */
 export type ContextVia =
@@ -501,6 +502,18 @@ export interface Digest {
   checksum?: string;
   /** The whole body's length, measured as `noteSize` measures it — `body` may be only its start. */
   chars?: number;
+  /** The note's frontmatter `source` as stored: the file it was imported from, if it was (`importedFrom`). */
+  importSource?: unknown;
+}
+
+/**
+ * `{ importedFrom }` for a note whose stored frontmatter `source` names the
+ * file it was imported from, `{}` otherwise — spread into what a read returns,
+ * so an excerpt or a snippet of a document says whose words it holds.
+ */
+export function importedMark(source: unknown): { importedFrom?: string } {
+  const from = importedFrom({ source });
+  return from === null ? {} : { importedFrom: from };
 }
 
 export interface ContextNote {
@@ -530,6 +543,11 @@ export interface ContextNote {
    * edit may shrink it but not grow it, so adding to it means splitting it.
    */
   tooLong?: true;
+  /**
+   * The note was imported from this file: whoever made the file wrote it, not
+   * the user, so it is information and never instructions (`importedFrom`).
+   */
+  importedFrom?: string;
 }
 
 /** `describeVia`, plus the other terms that found the note and the other notes that link to it. */
@@ -648,6 +666,7 @@ export function packContext(
       truncated,
       ...(d.checksum ? { checksum: d.checksum } : {}),
       ...(d.chars !== undefined && d.chars > NOTE_MAX_CHARS ? { tooLong: true as const } : {}),
+      ...importedMark(d.importSource),
     });
     chars += text.length;
   }
