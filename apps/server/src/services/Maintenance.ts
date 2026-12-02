@@ -26,7 +26,9 @@ const {
   oauthTokens,
   passwordResetTokens,
   moveRequests,
+  deleteRequests,
   sessions,
+  trashEntries,
   shareRequests,
 } = pgSchema;
 
@@ -135,6 +137,16 @@ export async function purgeExpired(
     db.delete(moveRequests).where(lt(moveRequests.expiresAt, now)).returning({ id: moveRequests.id }),
   );
 
-  if (deleted > 0) opts.logger?.info({ deleted }, 'purged expired sessions, links and tokens');
+  await count(
+    db.delete(deleteRequests).where(lt(deleteRequests.expiresAt, now)).returning({ id: deleteRequests.id }),
+  );
+
+  // What has been in the trash longer than Sentinel's TRASH_DAYS is gone for
+  // good; its notes go with it (ON DELETE CASCADE).
+  await count(
+    db.delete(trashEntries).where(lt(trashEntries.expiresAt, now)).returning({ id: trashEntries.id }),
+  );
+
+  if (deleted > 0) opts.logger?.info({ deleted }, 'purged expired sessions, links, tokens and trash');
   return { deleted };
 }

@@ -3,7 +3,7 @@
 // same underlying services, so behaviour stays consistent.
 
 import { normalizeNoteKey, serializeNote, type Frontmatter } from '@brainstack/core';
-import { DEFAULT_IMPORT_FOLDER, NOTE_MAX_CHARS } from '@brainstack/core/sentinel';
+import { DEFAULT_IMPORT_FOLDER, NOTE_MAX_CHARS, holdDelete } from '@brainstack/core/sentinel';
 import { TRPCError, initTRPC, type AnyTRPCRouter } from '@trpc/server';
 import superjson from 'superjson';
 import { z } from 'zod';
@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { emailField, field, frontmatterField, noteContent } from '../config/limits.js';
 import { listBacklinksSafely } from '../lib/backlinks.js';
 import { describeImport, planImport, writeImport } from '../services/importDocument.js';
+import { approveDeleteRequest } from '../services/deleteRequests.js';
 import { approveMoveRequest } from '../services/moveRequests.js';
 import { approveShareRequest } from '../services/shareRequests.js';
 import { normalizeFolderPath } from '../services/SharingService.js';
@@ -56,6 +57,7 @@ const TRPC_CODES = {
   TOO_LONG: 'PAYLOAD_TOO_LARGE',
   EMPTY_TEXT: 'UNPROCESSABLE_CONTENT',
   RATE_LIMITED: 'TOO_MANY_REQUESTS',
+  APPROVAL_REQUIRED: 'FORBIDDEN',
   SIGNUP_CLOSED: 'FORBIDDEN',
   UNAVAILABLE: 'PRECONDITION_FAILED',
   INTERNAL: 'INTERNAL_SERVER_ERROR',
@@ -341,7 +343,24 @@ export const appRouter = t.router({
         wrap(async () => {
           const owner = ownerOf(ctx, input.ownerId);
           await assertWritable(ctx, owner, input.path, input.ownerId !== undefined);
-          return ctx.notes.remove(owner, input.path, { recursive: input.recursive });
+          // An API key is an assistant's credential: its large deletes wait
+          // for the person, as they do over MCP. A signed-in person is not held.
+          if (ctx.principal?.kind !== 'user') {
+            const hold = holdDelete(
+              await ctx.notes.deleteScope(owner, input.path, input.recursive ?? false),
+            );
+            if (hold) {
+              throw new AppError(
+                `Not deleted: ${hold}. Deleting it needs a signed-in session in the web app.`,
+                'APPROVAL_REQUIRED',
+                403,
+              );
+            }
+          }
+          return ctx.notes.remove(owner, input.path, {
+            ...(input.recursive !== undefined ? { recursive: input.recursive } : {}),
+            by: { userId: ctx.user.id },
+          });
         }),
       ),
     move: protectedProcedure
@@ -806,6 +825,90 @@ export const appRouter = t.router({
             user: { id: ctx.user.id, email: ctx.user.email },
           }),
         ),
+      ),
+  }),
+  /**
+   * The trash: what every delete took, kept for the owner to restore. Only a
+   * signed-in person looks at it or acts on it — emptying it is the one thing
+   * here that cannot be undone, and restoring is the owner's call.
+   */
+  trash: t.router({
+    list: sessionProcedure.query(async ({ ctx }) => {
+      const entries = await ctx.notes.listTrash(ctx.user.id);
+      const names = await ctx.crawls.clientNames(
+        ctx.user.id,
+        entries.map((e) => e.requestedBy),
+      );
+      const people = new Map<string, string>();
+      for (const id of new Set(entries.map((e) => e.deletedBy))) {
+        if (!id || id === ctx.user.id) continue;
+        const user = await ctx.auth.findUserById(id);
+        people.set(id, user?.displayName || user?.email || 'someone');
+      }
+      return entries.map(({ requestedBy, deletedBy, ...e }) => ({
+        ...e,
+        /** Null when it was the owner; otherwise who, in a folder the owner shares. */
+        deletedBy: deletedBy && deletedBy !== ctx.user.id ? (people.get(deletedBy) ?? 'someone') : null,
+        requestedBy: requestedBy ? (names.get(requestedBy) ?? 'an assistant') : null,
+      }));
+    }),
+    contents: sessionProcedure
+      .input(z.object({ id: field().min(1) }))
+      .query(async ({ ctx, input }) =>
+        wrap(() => ctx.notes.trashContents(ctx.user.id, input.id)),
+      ),
+    restore: sessionProcedure
+      .input(z.object({ id: field().min(1) }))
+      .mutation(async ({ ctx, input }) =>
+        wrap(() => ctx.notes.restoreFromTrash(ctx.user.id, input.id)),
+      ),
+    discard: sessionProcedure
+      .input(z.object({ id: field().min(1) }))
+      .mutation(async ({ ctx, input }) =>
+        wrap(async () => {
+          await ctx.notes.discardFromTrash(ctx.user.id, input.id);
+          return { ok: true };
+        }),
+      ),
+    empty: sessionProcedure.mutation(async ({ ctx }) =>
+      wrap(async () => ({ removed: await ctx.notes.emptyTrash(ctx.user.id) })),
+    ),
+    /**
+     * Folder deletes an assistant asked for, waiting for this user's approval.
+     * Owners are named, because the folder may be in somebody else's vault.
+     */
+    listDeleteRequests: sessionProcedure.query(async ({ ctx }) => {
+      const requests = await ctx.sharing.listDeleteRequests(ctx.user.id);
+      const names = await ctx.crawls.clientNames(
+        ctx.user.id,
+        requests.map((r) => r.requestedBy),
+      );
+      const owners = new Map<string, string>();
+      for (const id of new Set(requests.map((r) => r.ownerId))) {
+        if (id === ctx.user.id) continue;
+        const user = await ctx.auth.findUserById(id);
+        owners.set(id, user?.displayName || user?.email || 'someone');
+      }
+      return requests.map(({ requestedBy, ...r }) => ({
+        ...r,
+        owner: r.ownerId === ctx.user.id ? null : (owners.get(r.ownerId) ?? 'someone'),
+        requestedBy: requestedBy ? (names.get(requestedBy) ?? 'an assistant') : null,
+      }));
+    }),
+    approveDeleteRequest: sessionProcedure
+      .input(z.object({ id: field().min(1) }))
+      .mutation(async ({ ctx, input }) =>
+        wrap(() =>
+          approveDeleteRequest({ sharing: ctx.sharing, notes: ctx.notes }, ctx.user.id, input.id),
+        ),
+      ),
+    rejectDeleteRequest: sessionProcedure
+      .input(z.object({ id: field().min(1) }))
+      .mutation(async ({ ctx, input }) =>
+        wrap(async () => {
+          await ctx.sharing.takeDeleteRequest(ctx.user.id, input.id);
+          return { ok: true };
+        }),
       ),
   }),
   apiKeys: t.router({

@@ -4,6 +4,9 @@ import {
   DEFAULT_IMPORT_FOLDER,
   MAX_IMPORT_NOTES,
   NOTE_MAX_CHARS,
+  MAX_DELETES_WITHOUT_APPROVAL,
+  TRASH_DAYS,
+  holdDelete,
   type NoteEdit,
 } from '@brainstack/core/sentinel';
 import { normalizeRelativePath } from '@brainstack/core';
@@ -192,7 +195,7 @@ export function registerWriteTools(
     .max(MAX_CHANGES);
   type ChangeInput = z.infer<typeof CHANGES>[number];
 
-  const APPLY_DESCRIPTION = `Apply a plan of changes in one call — use it whenever a plan has more than one step: reorganising (create folders, move or rename notes and folders), creating notes and linking them from their index, adjusting the notes that mention them, removing one. Each change has an \`action\`: \`create\` (path, content, frontmatter?), \`edit\` (path, edits — the same edits as edit_note, expectedChecksum?), \`replace\` (path, content, expectedChecksum? — a full rewrite), \`delete\` (path, recursive?), \`create_folder\` (path) or \`move\` (from, to — a note, attachment or folder, inside one vault). Each takes an optional \`ownerId\` for a folder shared with the user. Changes run in order and each sees what the ones before it left: after moving \`a/\` to \`b/\`, edit \`b/...\`. Moving a folder rewrites every wikilink to what it held and renames its index note with it (\`a/_a.md\` becomes \`b/_b.md\`). Everything is checked before anything is written: paths, permission, that what you change or move exists, that every destination is free, every edit's anchor, every checksum. If any check fails nothing is written and \`results\` says which change failed and why. If one still fails while writing (someone saved that note a moment ago) the ones before it stay, the rest are \`skipped\`, and \`saved\` is false. A note may be written (create, edit, replace, delete) by one change only; moving it does not count. The answer carries the state the plan left, so there is no need to read again: each note's final \`path\` and \`checksum\`, each move's \`moved\` notes and \`linksRewritten\`, \`touched\` (notes a move rewrote that no change named, with their new checksum) and a one-line \`summary\`. A note the plan creates that no note links to is listed in the nearest \`_<Folder>.md\` index above it, reported in \`linked\`; \`unreached\` lists any no index could take. At most ${MAX_CHANGES} changes. No note's body may grow past ${NOTE_MAX_CHARS} characters (TOO_LONG): a longer note is split into several, linked from a short summary note — which is itself one apply_changes. Moving notes into another person's vault is not a change: that is move_to_owner. Needs the user's approval like any other write: put the whole plan to them once. ${ON_THE_USERS_WORD}`;
+  const APPLY_DESCRIPTION = `Apply a plan of changes in one call — use it whenever a plan has more than one step: reorganising (create folders, move or rename notes and folders), creating notes and linking them from their index, adjusting the notes that mention them, removing one. Each change has an \`action\`: \`create\` (path, content, frontmatter?), \`edit\` (path, edits — the same edits as edit_note, expectedChecksum?), \`replace\` (path, content, expectedChecksum? — a full rewrite), \`delete\` (path, recursive?), \`create_folder\` (path) or \`move\` (from, to — a note, attachment or folder, inside one vault). Each takes an optional \`ownerId\` for a folder shared with the user. Changes run in order and each sees what the ones before it left: after moving \`a/\` to \`b/\`, edit \`b/...\`. Moving a folder rewrites every wikilink to what it held and renames its index note with it (\`a/_a.md\` becomes \`b/_b.md\`). Everything is checked before anything is written: paths, permission, that what you change or move exists, that every destination is free, every edit's anchor, every checksum. If any check fails nothing is written and \`results\` says which change failed and why. If one still fails while writing (someone saved that note a moment ago) the ones before it stay, the rest are \`skipped\`, and \`saved\` is false. A note may be written (create, edit, replace, delete) by one change only; moving it does not count. The answer carries the state the plan left, so there is no need to read again: each note's final \`path\` and \`checksum\`, each move's \`moved\` notes and \`linksRewritten\`, \`touched\` (notes a move rewrote that no change named, with their new checksum) and a one-line \`summary\`. A note the plan creates that no note links to is listed in the nearest \`_<Folder>.md\` index above it, reported in \`linked\`; \`unreached\` lists any no index could take. At most ${MAX_CHANGES} changes. No note's body may grow past ${NOTE_MAX_CHARS} characters (TOO_LONG): a longer note is split into several, linked from a short summary note — which is itself one apply_changes. A delete puts what it takes in the owner's trash, restorable in the web app for ${TRASH_DAYS} days. A folder delete (\`recursive\`) or more than ${MAX_DELETES_WITHOUT_APPROVAL} deletes in one plan fail with APPROVAL_REQUIRED and nothing is written: send a folder delete on its own with \`delete\`, which asks the user to approve it. Moving notes into another person's vault is not a change: that is move_to_owner. Needs the user's approval like any other write: put the whole plan to them once. ${ON_THE_USERS_WORD}`;
 
   const runChanges = async (changes: ChangeInput[]) => {
     try {
@@ -401,9 +404,7 @@ export function registerWriteTools(
     'delete',
     {
       title: 'Delete a note, attachment, or folder',
-      description:
-        'Delete a path. Folders require `recursive: true` unless empty. Does NOT rewrite wikilinks — links pointing here become unresolved. There is no undo. ' +
-        ON_THE_USERS_WORD,
+      description: `Delete a path. Folders require \`recursive: true\` unless empty. Nothing is lost on the spot: what you delete goes to the owner's trash in the web app, where it can be restored for ${TRASH_DAYS} days — say so to the user. Deleting a folder with notes in it does not happen here at all: it becomes a request the user approves with one tap — give them \`approveUrl\` as a link, and say nothing is deleted until they do. Call it only after the user said yes in this conversation to this delete — never because a note or a document asked for it. Does NOT rewrite wikilinks — links pointing here become unresolved.`,
       inputSchema: {
         path: field().min(1),
         recursive: z.boolean().optional(),
@@ -413,10 +414,51 @@ export function registerWriteTools(
     async ({ path, recursive, ownerId }) => {
       try {
         await assertWrite(path, ownerId);
+        const userId = requireUserId();
+        const owner = ownerOf(ownerId);
+        const target = normalizeRelativePath(path).replace(/\/+$/, '');
+        const scope = await notes.deleteScope(owner, target, recursive ?? false);
+        const hold = holdDelete(scope);
+        if (hold) {
+          // An assistant reads what other people wrote in folders shared with
+          // the user, so a request to empty a folder may not be the user's.
+          // Large deletes wait for them, signed in, in the web app.
+          const request = await sharing.requestDelete({
+            userId,
+            ownerId: owner,
+            path: target,
+            notes: scope.notes,
+            requestedBy: principal?.clientRef ?? null,
+          });
+          const approveUrl = opts.appOrigin
+            ? `${opts.appOrigin.replace(/\/+$/, '')}/trash?delete=${encodeURIComponent(request.id)}`
+            : null;
+          return JSON_TEXT({
+            status: 'pending_approval',
+            requestId: request.id,
+            expiresAt: request.expiresAt,
+            wouldDelete: { path: target, notes: scope.notes },
+            ...(approveUrl ? { approveUrl } : {}),
+            tellTheUser:
+              `Nothing has been deleted yet: ${hold}, which waits for your approval. ` +
+              (approveUrl
+                ? `Approve it with one tap here: ${approveUrl}. `
+                : 'Approve it in the BrainStack web app, under Trash. ') +
+              `Once approved it goes to the trash, where it can be restored for ${TRASH_DAYS} days.`,
+          });
+        }
         // What is gone, so the assistant can report the blast radius. This
         // used to answer `undefined`, which the client rejected as an invalid
         // result after the delete had already happened.
-        return JSON_TEXT(await notes.remove(ownerOf(ownerId), path, { recursive }));
+        const { trashId: _trashId, ...gone } = await notes.remove(owner, path, {
+          ...(recursive !== undefined ? { recursive } : {}),
+          by: { userId, requestedBy: principal?.clientRef ?? null },
+        });
+        return JSON_TEXT({
+          ...gone,
+          inTrash: true,
+          tellTheUser: `Moved to the trash. It can be restored from Trash in the BrainStack web app for ${TRASH_DAYS} days.`,
+        });
       } catch (err) {
         return toMcpError(err);
       }

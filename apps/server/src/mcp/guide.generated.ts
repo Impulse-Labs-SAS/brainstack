@@ -58,7 +58,7 @@ You interact with BrainStack via these MCP tools:
 - \`create_folder(path, ownerId?)\`
 - \`move(from, to, ownerId?)\` — wikilinks pointing at the moved path(s) are rewritten automatically across the vault, including aliases, sections, and attachment embeds. A renamed folder renames its index note with it (\`a/_a.md\` becomes \`b/_b.md\`). Returns \`{ path, affectedMocs, moved, linksRewritten }\`. To move and then create or edit, send one \`apply_changes\`.
 - \`move_to_owner(from, to, toOwnerId, fromOwnerId?)\` — **asks** to transfer ownership out of a folder shared with the user; nothing moves until the user approves it with one tap, from the \`approveUrl\` it returns, and the answer says what the move would cost. It never gives the user's own notes away. See **Shared folders**.
-- \`delete(path, recursive?, ownerId?)\` — returns \`{ deleted: [...notes], deletedFolders: [...] }\` so you can report the blast radius. Does **not** rewrite wikilinks in note bodies.
+- \`delete(path, recursive?, ownerId?)\` — returns \`{ deleted: [...notes], deletedFolders: [...] }\` so you can report the blast radius. What it deletes goes to the owner's trash, restorable in the web app for 30 days. A folder with notes in it is not deleted: the answer is \`pending_approval\` with an \`approveUrl\` the user taps to approve. Does **not** rewrite wikilinks in note bodies.
 
 **Sharing (require user approval — see below):**
 
@@ -261,7 +261,7 @@ When a note would grow past it, or you are about to work on one marked \`tooLong
 
 One proposal, one approval, one call: "I'll create \`Orbit/lore.md\`, link it from \`Orbit/_Orbit.md\` under \`## Notas\`, and add a line to \`Orbit/plan.md\`" is a single \`apply_changes\`.
 
-\`delete\` does **not** rewrite wikilinks — every link in note bodies pointing at a deleted path becomes unresolved, and index rows in \`links\` that targeted that path flip to \`unresolved\`. Before proposing a delete, run \`list_links(path)\` and tell the user what will break. Folders need \`recursive: true\` unless already empty; name the blast radius in the proposal, not after the fact.
+\`delete\` does **not** rewrite wikilinks — every link in note bodies pointing at a deleted path becomes unresolved, and index rows in \`links\` that targeted that path flip to \`unresolved\`. Before proposing a delete, run \`list_links(path)\` and tell the user what will break. Folders need \`recursive: true\` unless already empty; name the blast radius in the proposal, not after the fact. Nothing is lost on the spot: a delete goes to the owner's trash in the web app for 30 days, and the user can restore it from there — tell them so. Deleting a folder with notes in it, or more than 10 notes in one \`apply_changes\`, never runs on your word: send a folder delete on its own with \`delete\`, which files a request, and give the user its \`approveUrl\`. In \`apply_changes\` such a delete fails with \`APPROVAL_REQUIRED\` and nothing is written.
 
 ## Where does this new note go?
 
