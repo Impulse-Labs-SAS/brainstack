@@ -68,6 +68,15 @@ export {
   type PlannedChange,
 } from './plan.js';
 export {
+  MAX_DELETES_WITHOUT_APPROVAL,
+  TRASH_DAYS,
+  TRASH_MS,
+  holdDelete,
+  holdPlanDeletes,
+  restoreConflicts,
+  type TrashedSet,
+} from './trash.js';
+export {
   DEFAULT_IMPORT_FOLDER,
   DocumentImportError,
   MAX_IMPORT_NOTES,

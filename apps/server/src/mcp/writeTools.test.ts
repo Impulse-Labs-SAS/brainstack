@@ -620,7 +620,8 @@ describe('the checks the review asked for', () => {
     expect(value).toMatchObject({
       saved: false,
       results: [
-        { status: 'skipped' },
+        // A folder delete in a plan waits for the user anyway.
+        { status: 'failed', error: { code: 'APPROVAL_REQUIRED' } },
         { status: 'failed', error: { message: expect.stringContaining('deleted by change 1') } },
         { status: 'failed', error: { code: 'NOT_FOUND' } },
       ],
