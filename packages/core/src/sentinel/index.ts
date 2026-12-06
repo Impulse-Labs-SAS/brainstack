@@ -82,6 +82,7 @@ export {
   DocumentImportError,
   MAX_IMPORT_NOTES,
   documentTitle,
+  importedFrom,
   planDocumentImport,
   type DocumentImportInput,
   type DocumentImportPlan,

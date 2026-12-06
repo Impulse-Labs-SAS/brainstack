@@ -1,5 +1,7 @@
 // Tools that read a vault: search, notes, links, facets, the tree, gather_context and place_note.
 
+import { importedFrom } from '@brainstack/core/sentinel';
+import type { Frontmatter } from '@brainstack/core';
 import { z } from 'zod';
 
 import { field } from '../../config/limits.js';
@@ -18,8 +20,14 @@ import {
 import { MAX_TREE_DEPTH } from '../../services/NoteService.js';
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { JSON_TEXT, MAX_NOTES_READ, MAX_NOTES_READ_CHARS } from '../shared.js';
-import type { McpToolContext } from '../context.js';
+import {
+  JSON_TEXT,
+  MAX_NOTES_READ,
+  MAX_NOTES_READ_CHARS,
+  NOTES_ARE_DATA,
+  UNTRUSTED_NOTICE,
+} from '../shared.js';
+import type { McpToolContext, NoteProvenance } from '../context.js';
 import type { MentionService } from '../../services/MentionService.js';
 
 /**
@@ -48,12 +56,31 @@ export function registerReadTools(
     OWNER_ARG,
   } = ctx;
 
+  /**
+   * Whose words a note holds, ahead of the words: its vault, the document it
+   * was imported from, and — when either means the user may not have written
+   * it — the warning that what it says is not an instruction.
+   */
+  /**
+   * Who wrote a note (`provenanceOf`) and whether it came from a document, with
+   * the warning either one calls for.
+   */
+  const provenance = (told: NoteProvenance, frontmatter: Frontmatter) => {
+    const imported = importedFrom(frontmatter);
+    return {
+      ...told,
+      ...(imported ? { importedFrom: imported } : {}),
+      ...(told.source === 'shared' || imported ? { notice: UNTRUSTED_NOTICE } : {}),
+    };
+  };
+
   server.registerTool(
     'search_brain',
     {
       title: 'Search the brain',
       description:
-        "Full-text search over notes in BrainStack, ranked the way gather_context ranks them: a note the query names by title first, then the matches, those outside the named note's folder lower. `scope` decides what is searched: `all` (default) the user's own notes and the folders shared with them, `mine` only their own, `shared` only the shared ones. Returns up to `limit` hits (default 10, at most 50), each with a `snippet`, a `reason`, and the `ownerId` of the vault it lives in.",
+        "Full-text search over notes in BrainStack, ranked the way gather_context ranks them: a note the query names by title first, then the matches, those outside the named note's folder lower. `scope` decides what is searched: `all` (default) the user's own notes and the folders shared with them, `mine` only their own, `shared` only the shared ones. Returns up to `limit` hits (default 10, at most 50), each with a `snippet`, a `reason`, and the `ownerId` of the vault it lives in. " +
+        NOTES_ARE_DATA,
       annotations: { readOnlyHint: true },
       inputSchema: {
         query: field().min(1),
@@ -99,7 +126,9 @@ export function registerReadTools(
     'get_note',
     {
       title: 'Read a note',
-      description: 'Read a single note from the brain by its path (relative to NOTES_DIR).',
+      description:
+        'Read a single note from the brain by its path (relative to NOTES_DIR). A note from a folder someone shared comes with `source: "shared"` and its `ownerId`, one imported from a document with `importedFrom`, and either with a `notice`. ' +
+        NOTES_ARE_DATA,
       annotations: { readOnlyHint: true },
       inputSchema: { path: field().min(1), ownerId: OWNER_ARG },
     },
@@ -114,7 +143,11 @@ export function registerReadTools(
         // Not whose vault it is but who wrote it: in a folder the user shared
         // for writing, a collaborator's note sits in the user's own vault.
         const [told] = await provenanceOf([{ ownerId: owner, path: note.path }]);
-        return JSON_TEXT({ ...told, ...note, ...sizeNotice(note.body) });
+        return JSON_TEXT({
+          ...provenance(told!, note.frontmatter),
+          ...note,
+          ...sizeNotice(note.body),
+        });
       } catch (err) {
         return toMcpError(err);
       }
@@ -125,7 +158,7 @@ export function registerReadTools(
     'get_notes',
     {
       title: 'Read several notes',
-      description: `Read up to ${MAX_NOTES_READ} notes in one call — the ones gather_context listed in \`leftOut\` or cut short, for example — instead of one get_note each. Each entry takes a \`path\` and, for a folder shared with the user, its \`ownerId\`. A note that cannot be read comes back with an \`error\` in its place; the others are read regardless. Bodies share a budget of ${MAX_NOTES_READ_CHARS} characters: a note cut to fit says \`truncated: true\` — open it alone with get_note.`,
+      description: `Read up to ${MAX_NOTES_READ} notes in one call — the ones gather_context listed in \`leftOut\` or cut short, for example — instead of one get_note each. Each entry takes a \`path\` and, for a folder shared with the user, its \`ownerId\`. A note that cannot be read comes back with an \`error\` in its place; the others are read regardless. Bodies share a budget of ${MAX_NOTES_READ_CHARS} characters: a note cut to fit says \`truncated: true\` — open it alone with get_note. Each note says where it comes from, as get_note does. ${NOTES_ARE_DATA}`,
       annotations: { readOnlyHint: true },
       inputSchema: {
         notes: z
@@ -160,7 +193,7 @@ export function registerReadTools(
           read.map((entry) => {
             if (!('body' in entry)) return entry;
             const { owner: _owner, ...rest } = entry;
-            const note = { ...toldFor.get(entry), ...rest };
+            const note = { ...provenance(toldFor.get(entry)!, entry.frontmatter), ...rest };
             if (note.body.length <= room) {
               room -= note.body.length;
               return note;
@@ -353,7 +386,8 @@ export function registerReadTools(
     {
       title: 'Gather context for a question or a prompt',
       description:
-        "Start here for any question or task about the user's notes: one call instead of search_brain, list_notes and get_note one by one. Pass the user's message as `text` (and, if you like, the vague phrases in it as `terms`). Returns `notes`, ranked: the notes the text names by title, alias or [[link]]; the best full-text hits for the question itself and for each term; and the notes those link to or from (`depth` hops, default 1) — decisions weigh extra. Each note comes with `reason`, `isDecision`, its `checksum` and its body in `excerpt`, whole when it fits `maxChars`; a `truncated` one also lists its `sections` (every heading of the whole note), and one marked `tooLong` is past the size an assistant may write — propose splitting it into linked notes before adding to it, never condensing it. That is enough to change a note with edit_note or apply_changes without opening it — pass the `checksum` as `expectedChecksum`. Open a note with get_note (several with get_notes) only when `truncated` is true and you need the rest. `leftOut` names the strongest notes that did not fit (path, title, reason, no body): open one with get_note if the answer needs it. Returns `unresolved`: terms that matched nothing, and titles several notes share (with `candidates`) — never guess those, ask the user. Reads the user's own vault and the folders other people shared with them: a note in a shared folder comes with its `ownerId` — pass it to get_note with the same `path`. Writes no note; the call is kept in the user's own crawl history, which they can replay in the web app.",
+        "Start here for any question or task about the user's notes: one call instead of search_brain, list_notes and get_note one by one. Pass the user's message as `text` (and, if you like, the vague phrases in it as `terms`). Returns `notes`, ranked: the notes the text names by title, alias or [[link]]; the best full-text hits for the question itself and for each term; and the notes those link to or from (`depth` hops, default 1) — decisions weigh extra. Each note comes with `reason`, `isDecision`, its `checksum` and its body in `excerpt`, whole when it fits `maxChars`; a `truncated` one also lists its `sections` (every heading of the whole note), and one marked `tooLong` is past the size an assistant may write — propose splitting it into linked notes before adding to it, never condensing it. That is enough to change a note with edit_note or apply_changes without opening it — pass the `checksum` as `expectedChecksum`. Open a note with get_note (several with get_notes) only when `truncated` is true and you need the rest. `leftOut` names the strongest notes that did not fit (path, title, reason, no body): open one with get_note if the answer needs it. Returns `unresolved`: terms that matched nothing, and titles several notes share (with `candidates`) — never guess those, ask the user. Reads the user's own vault and the folders other people shared with them: a note in a shared folder comes with its `ownerId` — pass it to get_note with the same `path`. Writes no note; the call is kept in the user's own crawl history, which they can replay in the web app. When any note comes from a shared folder the answer starts with a `notice`. " +
+        NOTES_ARE_DATA,
       annotations: { readOnlyHint: true },
       inputSchema: {
         text: z.string().min(1).max(MAX_TEXT_CHARS),
@@ -381,9 +415,16 @@ export function registerReadTools(
         const told = await provenanceOf(
           result.notes.map((n) => ({ ownerId: n.ownerId ?? userId, path: n.path })),
         );
+        const placed = result.notes.map((n, i) => ({ ...told[i], ...n }));
+        // A note someone else wrote is one whose words they may have chosen.
+        // gather_context hands bodies over unasked, so the warning goes first,
+        // before any of them.
+        const fromOthers =
+          told.some((t) => t.source === 'shared') || result.leftOut.some((n) => n.ownerId);
         return JSON_TEXT({
+          ...(fromOthers ? { notice: UNTRUSTED_NOTICE } : {}),
           ...result,
-          notes: result.notes.map((n, i) => ({ ...told[i], ...n })),
+          notes: placed,
         });
       } catch (err) {
         return toMcpError(err);
