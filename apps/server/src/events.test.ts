@@ -114,6 +114,7 @@ describe('events from the web app', () => {
       sharedWithUserId: bo.id,
       folderPath: 'Orbit',
       grantedBy: ana.id,
+      accepted: true,
       permission: 'write',
     });
     events = [];
@@ -184,6 +185,7 @@ describe('sharing events', () => {
       sharedWithUserId: bo.id,
       folderPath: 'Orbit',
       grantedBy: ana.id,
+      accepted: true,
       permission: 'write',
     });
     await bs.services.sharing.revoke({

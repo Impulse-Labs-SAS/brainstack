@@ -625,6 +625,31 @@ export const appRouter = t.router({
       ctx.sharing.listSharedRoots(ctx.user.id),
     ),
     listMyShares: protectedProcedure.query(({ ctx }) => ctx.sharing.listMyShares(ctx.user.id)),
+    /** Folders shared with this user that wait for their answer. */
+    listPendingShares: protectedProcedure.query(({ ctx }) =>
+      ctx.sharing.listPendingShares(ctx.user.id),
+    ),
+    /** Accept or turn down a folder shared with this user. */
+    respondToShare: sessionProcedure
+      .input(
+        z.object({
+          ownerId: field().min(1),
+          folderPath: field().min(1),
+          accept: z.boolean(),
+        }),
+      )
+      .mutation(async ({ ctx, input }) =>
+        wrap(async () => {
+          const params = {
+            userId: ctx.user.id,
+            ownerId: input.ownerId,
+            folderPath: input.folderPath,
+          };
+          if (input.accept) await ctx.sharing.acceptShare(params);
+          else await ctx.sharing.declineShare(params);
+          return { ok: true };
+        }),
+      ),
     /**
      * Change what a member of a folder may do. New people are reached through
      * an invitation (`createInvite`), never by email here: answering "no user

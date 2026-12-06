@@ -389,6 +389,18 @@ export const folderShares = pgTable(
     grantedBy: text('granted_by')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    /**
+     * When the recipient took the share. Null while it waits for them: a
+     * pending share gives no access, so its notes stay out of their searches,
+     * their reads and their mentions until they say yes.
+     *
+     * Only grants nobody asked the recipient about start pending. One they
+     * took themselves — an invitation they opened — or one from someone they
+     * already accepted a folder from starts accepted.
+     */
+    acceptedAt: bigint('accepted_at', { mode: 'number' }),
+    /** When the recipient's assistant was first told this share is waiting. */
+    announcedAt: bigint('announced_at', { mode: 'number' }),
   },
   (t) => ({
     permissionValues: check('folder_shares_permission_check', sql`permission IN ('read', 'write')`),

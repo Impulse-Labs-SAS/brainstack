@@ -188,6 +188,7 @@ describe('revoking access closes the way back in', () => {
       sharedWithUserId: 'alice',
       folderPath: 'proyectos',
       grantedBy: 'owner',
+      accepted: true,
     });
 
     await sharing.revoke({
@@ -227,6 +228,7 @@ describe('revoking access closes the way back in', () => {
       sharedWithUserId: 'alice',
       folderPath: 'proyectos',
       grantedBy: 'owner',
+      accepted: true,
     });
 
     await sharing.revoke({

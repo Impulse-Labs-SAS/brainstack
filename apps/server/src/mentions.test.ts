@@ -184,6 +184,7 @@ describe('mentions', () => {
       sharedWithUserId: pablo.id,
       folderPath: 'orbit',
       grantedBy: ana.id,
+      accepted: true,
       permission: 'write',
     });
     return { ana, pablo, eve };
@@ -547,6 +548,7 @@ describe('mentions', () => {
         sharedWithUserId: (await bs.services.auth.ensureUser('eve@x.test')).id,
         folderPath: 'orbit',
         grantedBy: ana.id,
+        accepted: true,
         permission: 'read',
       });
       const eve = await person('eve@x.test');
@@ -616,6 +618,7 @@ describe('mentions', () => {
         sharedWithUserId: eve.id,
         folderPath: 'orbit',
         grantedBy: ana.id,
+        accepted: true,
         permission: 'read',
       });
       await trpc(

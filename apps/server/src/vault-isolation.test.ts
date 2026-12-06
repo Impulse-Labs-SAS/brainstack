@@ -119,6 +119,7 @@ describe('multi-user with a shared folder', () => {
       sharedWithUserId: 'bob',
       folderPath: 'Proyectos',
       grantedBy: 'alice',
+      accepted: true,
     });
   });
 
@@ -419,7 +420,7 @@ describe('two accounts on a default instance', () => {
 
     await alice.notes.create({ path: 'proj/shared.md', content: '# Shared\n\n#client/acme' });
     await alice.notes.create({ path: 'private/hidden.md', content: '# Hidden strategy\n\n#client/acme' });
-    await sharing.grant({ ownerId: 'alice', sharedWithUserId: 'bob', folderPath: 'proj', grantedBy: 'alice' });
+    await sharing.grant({ ownerId: 'alice', sharedWithUserId: 'bob', folderPath: 'proj', grantedBy: 'alice', accepted: true });
 
     for (const scope of ['mine', 'shared', 'all'] as const) {
       const related = await bob.notes.related({ path: 'proj/shared.md', ownerId: 'alice', scope });
@@ -441,7 +442,7 @@ describe('two accounts on a default instance', () => {
       .catch((e: Error) => e.message);
     expect(notMember).toBe(noAccount);
 
-    await sharing.grant({ ownerId: 'alice', sharedWithUserId: 'bob', folderPath: 'proj', grantedBy: 'alice' });
+    await sharing.grant({ ownerId: 'alice', sharedWithUserId: 'bob', folderPath: 'proj', grantedBy: 'alice', accepted: true });
     await alice.sharing.shareWithUser({ folderPath: 'proj/', email: 'bob@brain.test', permission: 'write' });
     expect((await sharing.listMyShares('alice')).map((m) => m.permission)).toEqual(['write']);
   });

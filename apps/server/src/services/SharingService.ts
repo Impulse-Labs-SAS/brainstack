@@ -6,7 +6,7 @@
 // Grants are per folder, not per note, so a share keeps covering notes created
 // after it was handed out.
 
-import { and, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 
 import { pgSchema, type PgDb } from '@brainstack/core/pg';
@@ -61,6 +61,19 @@ export interface ShareMember {
   displayName: string | null;
   /** What to write after an @ to mention them in a note. */
   username: string | null;
+  permission: SharePermission;
+  grantedAt: number;
+  /** True while the person has not accepted it: until then it gives them nothing. */
+  pending: boolean;
+}
+
+/** A folder shared with someone that waits for them to accept it. */
+export interface PendingShare {
+  folderPath: string;
+  ownerId: string;
+  ownerDisplayName: string | null;
+  ownerEmail: string;
+  ownerUsername: string | null;
   permission: SharePermission;
   grantedAt: number;
 }
@@ -174,7 +187,7 @@ export class SharingService {
     );
   }
 
-  /** Folders other people shared with me. */
+  /** Folders other people shared with me, and I accepted. */
   async listSharedRoots(userId: string): Promise<SharedRoot[]> {
     const rows = await this.opts.db
       .select({
@@ -188,7 +201,7 @@ export class SharingService {
       })
       .from(folderShares)
       .innerJoin(users, eq(users.id, folderShares.ownerId))
-      .where(eq(folderShares.sharedWithUserId, userId))
+      .where(and(eq(folderShares.sharedWithUserId, userId), isNotNull(folderShares.acceptedAt)))
       .orderBy(desc(folderShares.grantedAt));
 
     return rows.map((r) => ({
@@ -214,6 +227,7 @@ export class SharingService {
         username: users.username,
         permission: folderShares.permission,
         grantedAt: folderShares.grantedAt,
+        acceptedAt: folderShares.acceptedAt,
       })
       .from(folderShares)
       .innerJoin(users, eq(users.id, folderShares.sharedWithUserId))
@@ -229,6 +243,7 @@ export class SharingService {
       username: r.username,
       permission: r.permission,
       grantedAt: Number(r.grantedAt),
+      pending: r.acceptedAt === null,
     }));
   }
 
@@ -242,7 +257,7 @@ export class SharingService {
     const shares = await this.listMyShares(ownerId);
     const readers = new Set([ownerId]);
     for (const s of shares) {
-      if (pathFallsUnder(relPath, s.folderPath)) readers.add(s.userId);
+      if (!s.pending && pathFallsUnder(relPath, s.folderPath)) readers.add(s.userId);
     }
     return [...readers];
   }
@@ -250,6 +265,13 @@ export class SharingService {
   /**
    * Create a direct grant. Idempotent: granting the same folder to the same
    * person twice returns the existing id rather than a second row.
+   *
+   * The grant waits for its recipient unless `accepted` says they already took
+   * it (an invitation they opened) or they accepted a folder from this owner
+   * before. Until then it gives no access: anyone with an account could
+   * otherwise put notes in front of somebody else's assistant just by knowing
+   * their address. Re-granting, which is how the permission changes, never
+   * takes an acceptance back.
    */
   async grant(params: {
     ownerId: string;
@@ -257,6 +279,7 @@ export class SharingService {
     folderPath: string;
     grantedBy: string;
     permission?: SharePermission;
+    accepted?: boolean;
   }): Promise<string> {
     const folderPath = normalizeFolderPath(params.folderPath);
     if (folderPath === '') {
@@ -283,6 +306,11 @@ export class SharingService {
       throw new AppError('this person is not accepting shares from you', 'FORBIDDEN', 403);
     }
 
+    const now = this.now();
+    const accepted =
+      params.accepted === true ||
+      (await this.hasAcceptedFrom(params.sharedWithUserId, params.ownerId));
+
     // One statement: the unique index deduplicates, and re-granting — which is
     // how the permission is changed — updates the row in place. A lookup and a
     // separate update could lose to a revoke landing between them.
@@ -294,12 +322,18 @@ export class SharingService {
         ownerId: params.ownerId,
         sharedWithUserId: params.sharedWithUserId,
         permission,
-        grantedAt: this.now(),
+        grantedAt: now,
         grantedBy: params.grantedBy,
+        acceptedAt: accepted ? now : null,
       })
       .onConflictDoUpdate({
         target: [folderShares.folderPath, folderShares.ownerId, folderShares.sharedWithUserId],
-        set: { permission, grantedAt: this.now(), grantedBy: params.grantedBy },
+        set: {
+          permission,
+          grantedAt: now,
+          grantedBy: params.grantedBy,
+          acceptedAt: sql`COALESCE(${folderShares.acceptedAt}, excluded.accepted_at)`,
+        },
       })
       .returning({ id: folderShares.id });
 
@@ -462,6 +496,7 @@ export class SharingService {
         folderPath: folderShares.folderPath,
         sharedWithUserId: folderShares.sharedWithUserId,
         permission: folderShares.permission,
+        acceptedAt: folderShares.acceptedAt,
       })
       .from(folderShares)
       .where(eq(folderShares.ownerId, params.ownerId));
@@ -496,6 +531,13 @@ export class SharingService {
           await this.opts.db
             .update(folderShares)
             .set({ permission: 'write' })
+            .where(eq(folderShares.id, clash.id));
+        }
+        // Nor is an acceptance lost: the person already took one of the two.
+        if (clash.acceptedAt === null && row.acceptedAt !== null) {
+          await this.opts.db
+            .update(folderShares)
+            .set({ acceptedAt: row.acceptedAt })
             .where(eq(folderShares.id, clash.id));
         }
         await this.opts.db.delete(folderShares).where(eq(folderShares.id, row.id));
@@ -582,6 +624,134 @@ export class SharingService {
     }
 
     return doomed.length;
+  }
+
+  /** True when `userId` has a folder from `ownerId` they accepted. */
+  private async hasAcceptedFrom(userId: string, ownerId: string): Promise<boolean> {
+    const [row] = await this.opts.db
+      .select({ id: folderShares.id })
+      .from(folderShares)
+      .where(
+        and(
+          eq(folderShares.sharedWithUserId, userId),
+          eq(folderShares.ownerId, ownerId),
+          isNotNull(folderShares.acceptedAt),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
+  }
+
+  /** Folders shared with me that wait for my answer, newest first. */
+  async listPendingShares(userId: string): Promise<PendingShare[]> {
+    const rows = await this.opts.db
+      .select({
+        folderPath: folderShares.folderPath,
+        ownerId: folderShares.ownerId,
+        displayName: users.displayName,
+        email: users.email,
+        username: users.username,
+        permission: folderShares.permission,
+        grantedAt: folderShares.grantedAt,
+      })
+      .from(folderShares)
+      .innerJoin(users, eq(users.id, folderShares.ownerId))
+      .where(and(eq(folderShares.sharedWithUserId, userId), isNull(folderShares.acceptedAt)))
+      .orderBy(desc(folderShares.grantedAt));
+    return rows.map((r) => ({
+      folderPath: r.folderPath,
+      ownerId: r.ownerId,
+      ownerDisplayName: r.displayName,
+      ownerEmail: r.email,
+      ownerUsername: r.username,
+      permission: r.permission,
+      grantedAt: Number(r.grantedAt),
+    }));
+  }
+
+  /**
+   * The pending shares the user's assistant has not mentioned yet, stamped so
+   * it mentions each one once. Asking again goes through `listPendingShares`.
+   */
+  async takeShareNotices(userId: string): Promise<PendingShare[]> {
+    // Claimed in one statement, so two answers in flight at once do not both
+    // carry the same notice.
+    const claimed = await this.opts.db
+      .update(folderShares)
+      .set({ announcedAt: this.now() })
+      .where(
+        and(
+          eq(folderShares.sharedWithUserId, userId),
+          isNull(folderShares.acceptedAt),
+          isNull(folderShares.announcedAt),
+        ),
+      )
+      .returning({ folderPath: folderShares.folderPath, ownerId: folderShares.ownerId });
+    if (claimed.length === 0) return [];
+    const key = (r: { ownerId: string; folderPath: string }) => JSON.stringify([r.ownerId, r.folderPath]);
+    const ids = new Set(claimed.map(key));
+    return (await this.listPendingShares(userId)).filter((p) => ids.has(key(p)));
+  }
+
+  /**
+   * Take a folder shared with you. From then on it is read like any other
+   * share, and later folders from the same person need no answer.
+   */
+  async acceptShare(params: { userId: string; ownerId: string; folderPath: string }): Promise<void> {
+    const folderPath = normalizeFolderPath(params.folderPath);
+    const [row] = await this.opts.db
+      .update(folderShares)
+      .set({ acceptedAt: this.now() })
+      .where(
+        and(
+          eq(folderShares.sharedWithUserId, params.userId),
+          eq(folderShares.ownerId, params.ownerId),
+          eq(folderShares.folderPath, folderPath),
+          isNull(folderShares.acceptedAt),
+        ),
+      )
+      .returning({ id: folderShares.id });
+    if (!row) throw new AppError('no folder by that name is waiting for you', 'NOT_FOUND', 404);
+    // Whatever else this person had waiting is theirs to read now too: the
+    // rule is "accepted one, accepted them", and it should not depend on
+    // which of their folders was answered first.
+    await this.opts.db
+      .update(folderShares)
+      .set({ acceptedAt: this.now() })
+      .where(
+        and(
+          eq(folderShares.sharedWithUserId, params.userId),
+          eq(folderShares.ownerId, params.ownerId),
+          isNull(folderShares.acceptedAt),
+        ),
+      );
+  }
+
+  /** Turn down a folder shared with you. The owner can share it again later. */
+  async declineShare(params: {
+    userId: string;
+    ownerId: string;
+    folderPath: string;
+  }): Promise<void> {
+    const folderPath = normalizeFolderPath(params.folderPath);
+    const [row] = await this.opts.db
+      .delete(folderShares)
+      .where(
+        and(
+          eq(folderShares.sharedWithUserId, params.userId),
+          eq(folderShares.ownerId, params.ownerId),
+          eq(folderShares.folderPath, folderPath),
+          isNull(folderShares.acceptedAt),
+        ),
+      )
+      .returning({ id: folderShares.id });
+    if (!row) throw new AppError('no folder by that name is waiting for you', 'NOT_FOUND', 404);
+    await this.opts.emit?.({
+      type: 'share.revoked',
+      ownerId: params.ownerId,
+      path: folderPath,
+      userId: params.userId,
+    });
   }
 
   /**
@@ -1016,7 +1186,14 @@ export class SharingService {
     const rows = await this.opts.db
       .select({ folderPath: folderShares.folderPath, permission: folderShares.permission })
       .from(folderShares)
-      .where(and(eq(folderShares.sharedWithUserId, userId), eq(folderShares.ownerId, ownerId)));
+      .where(
+        and(
+          eq(folderShares.sharedWithUserId, userId),
+          eq(folderShares.ownerId, ownerId),
+          // A share still waiting for its recipient gives them nothing.
+          isNotNull(folderShares.acceptedAt),
+        ),
+      );
 
     // A folder and something under it can both be shared, at different levels.
     // The widest permission wins, so a write grant on a subfolder is not
