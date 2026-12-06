@@ -31,7 +31,7 @@ let database: TestDatabase;
 let notes: NoteService;
 let sharing: SharingService;
 
-function serverFor(userId: string, plugins: BrainStackPlugin[]) {
+function serverFor(userId: string | null, plugins: BrainStackPlugin[]) {
   return buildMcpServer({
     notes,
     search: new SearchService({ db: database.db }),
@@ -46,7 +46,7 @@ function serverFor(userId: string, plugins: BrainStackPlugin[]) {
     }),
     crawls: new CrawlHistoryService({ db: database.db, retentionDays: 30 }),
     logger,
-    principal: { userId, clientRef: 'key-1' },
+    principal: userId === null ? null : { userId, clientRef: 'key-1' },
     plugins,
   });
 }
@@ -175,7 +175,9 @@ describe('onToolCall', () => {
   });
 
   it('wraps nothing when no plugin listens', async () => {
-    const server = serverFor(OWNER.id, [titlePlugin]);
+    // Without a caller there are no notices to carry either, so nothing else
+    // wraps the tools and the check below sees only what plugins did.
+    const server = serverFor(null, [titlePlugin]);
     expect(Object.prototype.hasOwnProperty.call(server, 'registerTool')).toBe(false);
   });
 });

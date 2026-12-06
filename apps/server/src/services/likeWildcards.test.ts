@@ -110,6 +110,7 @@ describe('a folder name with % or _ matches only itself', () => {
       sharedWithUserId: 'viewer',
       folderPath: 'a_b',
       grantedBy: 'owner',
+      accepted: true,
     });
 
     const tree = await reader.listTree('viewer', 'owner', 'a_b');

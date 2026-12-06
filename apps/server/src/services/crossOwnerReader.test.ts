@@ -28,6 +28,7 @@ async function grant(folderPath: string): Promise<void> {
     sharedWithUserId: 'viewer',
     folderPath,
     grantedBy: 'owner',
+    accepted: true,
   });
 }
 

@@ -84,8 +84,13 @@ export function buildMcpServer(opts: BuildMcpServerOptions): McpServer {
   const listeners = plugins.filter((p) => p.onToolCall);
   if (listeners.length > 0) reportToolCalls(server, opts, listeners);
   // Wrapped first, so the notices ride on plugin tools' answers too.
-  if (opts.mentions && opts.principal?.userId) {
-    attachNotices(server, opts.mentions, opts.principal.userId, opts.logger);
+  if (opts.principal?.userId) {
+    attachNotices(
+      server,
+      { mentions: opts.mentions, sharing: opts.sharing },
+      opts.principal.userId,
+      opts.logger,
+    );
   }
 
   registerReadTools(server, ctx, opts.mentions);
