@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DocumentImportError,
   MAX_IMPORT_NOTES,
+  importedFrom,
   planDocumentImport,
   type DocumentLookup,
 } from './document.js';
@@ -151,5 +152,21 @@ describe('planDocumentImport', () => {
     );
     expect(err).toBeInstanceOf(DocumentImportError);
     expect(err.code).toBe('TOO_LONG');
+  });
+});
+
+describe('importedFrom', () => {
+  it('names the file an imported note came from', async () => {
+    const plan = await planDocumentImport(
+      { markdown: SHORT, fileName: 'Orbit proposal.pdf', folder: 'Docs' },
+      none,
+    );
+    expect(importedFrom(plan.notes[0]!.frontmatter)).toBe('Orbit proposal.pdf');
+  });
+
+  it('is null for a note with no source, or one that is not text', () => {
+    expect(importedFrom({})).toBeNull();
+    expect(importedFrom({ source: '  ' })).toBeNull();
+    expect(importedFrom({ source: 42 })).toBeNull();
   });
 });

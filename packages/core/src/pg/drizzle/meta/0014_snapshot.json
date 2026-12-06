@@ -1,5 +1,5 @@
 {
-  "id": "ccee99a6-86f4-4fed-8d31-65e96064e2d0",
+  "id": "f9a77b08-5f38-431a-b2ab-2c6ac973b7c0",
   "prevId": "c716189f-abba-4526-a82b-e670dfd44b31",
   "version": "7",
   "dialect": "postgresql",
@@ -740,18 +740,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "accepted_at": {
-          "name": "accepted_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "announced_at": {
-          "name": "announced_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -1365,6 +1353,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "authors": {
+          "name": "authors",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
         },
         "body_tsv": {
           "name": "body_tsv",
@@ -2511,6 +2506,13 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "authors": {
+          "name": "authors",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
         }
       },
       "indexes": {},

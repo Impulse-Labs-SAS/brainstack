@@ -9,7 +9,7 @@ import { AppError } from '../../lib/errors.js';
 import { normalizeFolderPath } from '../../services/SharingService.js';
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { JSON_TEXT } from '../shared.js';
+import { JSON_TEXT, ON_THE_USERS_WORD } from '../shared.js';
 import type { McpToolContext } from '../context.js';
 
 export function registerSharingTools(
@@ -153,7 +153,8 @@ export function registerSharingTools(
     {
       title: 'Revoke someone from a folder',
       description:
-        'Take away one person’s access to a folder and every folder nested in it, by email. Also kills the invitations that could hand it straight back. A no-op when they had no access.',
+        'Take away one person’s access to a folder and every folder nested in it, by email. Also kills the invitations that could hand it straight back. A no-op when they had no access. ' +
+        ON_THE_USERS_WORD,
       inputSchema: { path: field().min(1), email: emailField() },
     },
     async ({ path, email }) => {

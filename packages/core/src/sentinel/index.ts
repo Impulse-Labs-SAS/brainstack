@@ -33,6 +33,7 @@ export {
   type SearchInput,
 } from './search.js';
 export { type NameEntry } from './names.js';
+export { provenance, type AuthorshipFacts, type Provenance } from './provenance.js';
 export { placeNote, type PlaceInput, type PlaceResult, type PlacedFolder } from './place.js';
 export {
   indexEdit,
@@ -81,6 +82,7 @@ export {
   DocumentImportError,
   MAX_IMPORT_NOTES,
   documentTitle,
+  importedFrom,
   planDocumentImport,
   type DocumentImportInput,
   type DocumentImportPlan,

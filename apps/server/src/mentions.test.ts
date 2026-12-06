@@ -13,6 +13,7 @@ import { eq } from 'drizzle-orm';
 import { createBrainStack, type BrainStack } from './boot.js';
 import { _resetConfigForTests, loadConfig } from './config/env.js';
 import { SESSION_COOKIE } from './http/middleware/auth.js';
+import { UNTRUSTED_NOTICE } from './mcp/shared.js';
 import { CapturingEmailSender } from './services/EmailSender.js';
 import {
   EMAIL_AFTER_MS,
@@ -218,6 +219,8 @@ describe('mentions', () => {
       mentions: Array<{ path: string; ownerId: string; line: string }>;
     };
     expect(listed.username).toBe('pablo');
+    // Every line in it was written by someone else.
+    expect(listed).toMatchObject({ notice: UNTRUSTED_NOTICE });
     expect(listed.mentions).toEqual([
       expect.objectContaining({ path: 'orbit/plan.md', ownerId: ana.id }),
     ]);

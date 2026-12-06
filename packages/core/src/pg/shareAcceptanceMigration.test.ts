@@ -11,7 +11,7 @@ import { pgMigrations } from './migrations.js';
 
 it('counts every share that already existed as accepted when it was granted', async () => {
   const db = drizzle(new PGlite()) as unknown as PgDb;
-  const before = pgMigrations.findIndex((m) => m.name === '0020_pg_share_acceptance');
+  const before = pgMigrations.findIndex((m) => m.name === '0021_pg_share_acceptance');
   await runPgMigrations(db, pgMigrations.slice(0, before));
 
   await db.execute(

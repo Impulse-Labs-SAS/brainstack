@@ -103,8 +103,15 @@
     {
       "idx": 14,
       "version": "7",
-      "when": 1796131029978,
-      "tag": "0014_share_acceptance",
+      "when": 1796131295749,
+      "tag": "0014_note_authors",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796562330311,
+      "tag": "0015_share_acceptance",
       "breakpoints": true
     }
   ]

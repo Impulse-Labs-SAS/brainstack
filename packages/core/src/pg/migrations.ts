@@ -653,6 +653,21 @@ const trash: PgMigration = {
 };
 
 /**
+ * Everyone who has written a note's content, in the order they first did.
+ * The owner of a folder shared for writing is not its only author, and an
+ * assistant reading the note has to know whose words it is reading. Notes
+ * already here start with nobody recorded: who wrote them is not known.
+ */
+const noteAuthors: PgMigration = {
+  name: '0020_pg_note_authors',
+  statements: [
+    `ALTER TABLE notes ADD COLUMN IF NOT EXISTS authors TEXT[] NOT NULL DEFAULT '{}'`,
+    // A note in the trash keeps them, so restoring it does not make it anyone else's.
+    `ALTER TABLE trash_notes ADD COLUMN IF NOT EXISTS authors TEXT[] NOT NULL DEFAULT '{}'`,
+  ],
+};
+
+/**
  * A share waits for its recipient before it gives access.
  *
  * Every grant made before this was live the moment it was made, and its
@@ -660,7 +675,7 @@ const trash: PgMigration = {
  * nothing anybody already reads disappears.
  */
 const shareAcceptance: PgMigration = {
-  name: '0020_pg_share_acceptance',
+  name: '0021_pg_share_acceptance',
   statements: [
     `ALTER TABLE folder_shares ADD COLUMN IF NOT EXISTS accepted_at BIGINT`,
     `ALTER TABLE folder_shares ADD COLUMN IF NOT EXISTS announced_at BIGINT`,
@@ -688,5 +703,6 @@ export const pgMigrations: readonly PgMigration[] = [
   mentionDelivery,
   mentionRead,
   trash,
+  noteAuthors,
   shareAcceptance,
 ];
