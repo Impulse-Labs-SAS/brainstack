@@ -100,6 +100,9 @@ export function buildServices(opts: BuildServicesOptions): Services {
       const report = await mentions.recordWrite(write, currentActorId());
       if (report) reportMentions(report);
     },
+    // The same person, recorded on the note: whose words it is, for the
+    // assistant that reads it later.
+    authorOf: currentActorId,
     onNotesMoved: async (ownerId, moved): Promise<void> => {
       await mentions.notesMoved(ownerId, moved);
     },

@@ -24,6 +24,8 @@ export interface TrashedNote {
   markdown: string;
   createdAt: number;
   updatedAt: number;
+  /** Who wrote it, as the note recorded: a restore puts them back. */
+  authors: string[];
 }
 
 export interface TrashEntry {
@@ -132,6 +134,7 @@ export class Trash {
         markdown: trashNotes.markdown,
         createdAt: trashNotes.createdAt,
         updatedAt: trashNotes.updatedAt,
+        authors: trashNotes.authors,
       })
       .from(trashNotes)
       .where(eq(trashNotes.entryId, id))

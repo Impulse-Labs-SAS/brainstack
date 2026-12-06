@@ -27,7 +27,7 @@ import {
   NOTES_ARE_DATA,
   UNTRUSTED_NOTICE,
 } from '../shared.js';
-import type { McpToolContext } from '../context.js';
+import type { McpToolContext, NoteProvenance } from '../context.js';
 import type { MentionService } from '../../services/MentionService.js';
 
 /**
@@ -51,7 +51,7 @@ export function registerReadTools(
     toMcpError,
     requireUserId,
     readOwner,
-    ownership,
+    provenanceOf,
     sizeNotice,
     OWNER_ARG,
   } = ctx;
@@ -61,13 +61,16 @@ export function registerReadTools(
    * was imported from, and — when either means the user may not have written
    * it — the warning that what it says is not an instruction.
    */
-  const provenance = (owner: string, frontmatter: Frontmatter) => {
-    const own = ownership(owner);
+  /**
+   * Who wrote a note (`provenanceOf`) and whether it came from a document, with
+   * the warning either one calls for.
+   */
+  const provenance = (told: NoteProvenance, frontmatter: Frontmatter) => {
     const imported = importedFrom(frontmatter);
     return {
-      ...own,
+      ...told,
       ...(imported ? { importedFrom: imported } : {}),
-      ...(own.source === 'shared' || imported ? { notice: UNTRUSTED_NOTICE } : {}),
+      ...(told.source === 'shared' || imported ? { notice: UNTRUSTED_NOTICE } : {}),
     };
   };
 
@@ -76,7 +79,7 @@ export function registerReadTools(
     {
       title: 'Search the brain',
       description:
-        "Full-text search over notes in BrainStack, ranked the way gather_context ranks them: a note the query names by title first, then the matches, those outside the named note's folder lower. `scope` decides what is searched: `all` (default) the user's own notes and the folders shared with them, `mine` only their own, `shared` only the shared ones. Returns up to `limit` hits (default 10, at most 50), each with a `snippet`, a `reason`, and the `ownerId` of the vault it lives in. " +
+        "Full-text search over notes in BrainStack, ranked the way gather_context ranks them: a note the query names by title first, then the matches, those outside the named note's folder lower. `scope` decides what is searched: `all` (default) the user's own notes and the folders shared with them, `mine` only their own, `shared` only the shared ones. Returns up to `limit` hits (default 10, at most 50), each with a `snippet`, a `reason`, and the `ownerId` of the vault it lives in. Each hit starts with `source`: `own`, or `shared` with `writtenBy` and a `notice` when someone else wrote it. " +
         NOTES_ARE_DATA,
       annotations: { readOnlyHint: true },
       inputSchema: {
@@ -110,7 +113,17 @@ export function registerReadTools(
           sharedScopes,
         );
         logger.debug({ query, hits: hits.length, scope: effectiveScope }, 'search_brain');
-        return JSON_TEXT(hits);
+        // A snippet is somebody's words too: say whose before it, with the
+        // same warning a shared note carries when it is opened. Per hit, as
+        // get_notes does, so the answer stays a list.
+        const told = await provenanceOf(hits.map((h) => ({ ownerId: h.ownerId, path: h.path })));
+        return JSON_TEXT(
+          hits.map((h, i) => ({
+            ...told[i],
+            ...(told[i]!.source === 'shared' ? { notice: UNTRUSTED_NOTICE } : {}),
+            ...h,
+          })),
+        );
       } catch (err) {
         return toMcpError(err);
       }
@@ -135,8 +148,11 @@ export function registerReadTools(
         // Whose words these are comes before the words: a shared note can be
         // written by anyone with access to the folder, and reads back with the
         // same weight as the user's own unless the assistant is told first.
+        // Not whose vault it is but who wrote it: in a folder the user shared
+        // for writing, a collaborator's note sits in the user's own vault.
+        const [told] = await provenanceOf([{ ownerId: owner, path: note.path }]);
         return JSON_TEXT({
-          ...provenance(owner, note.frontmatter),
+          ...provenance(told!, note.frontmatter),
           ...note,
           ...sizeNotice(note.body),
         });
@@ -167,17 +183,25 @@ export function registerReadTools(
               const owner = await readOwner(path, ownerId);
               const note = await notes.get(owner, path);
               if (principal?.userId) await mentions?.markRead(principal.userId, owner, [note.path]);
-              return { ...provenance(owner, note.frontmatter), ...note, ...sizeNotice(note.body) };
+              return { owner, ...note, ...sizeNotice(note.body) };
             } catch (err) {
               if (!toAppError(err)) logger.error({ err }, 'get_notes read failed');
               return { path, ...(ownerId ? { ownerId } : {}), error: describeError(err) };
             }
           }),
         );
+        // Whose words each note is, in one lookup for all of them, ahead of it.
+        const opened = read.filter(
+          (n): n is Extract<(typeof read)[number], { body: string }> => 'body' in n,
+        );
+        const told = await provenanceOf(opened.map((n) => ({ ownerId: n.owner, path: n.path })));
+        const toldFor = new Map(opened.map((n, i) => [n, told[i]!]));
         let room = MAX_NOTES_READ_CHARS;
         return JSON_TEXT(
-          read.map((note) => {
-            if (!('body' in note)) return note;
+          read.map((entry) => {
+            if (!('body' in entry)) return entry;
+            const { owner: _owner, ...rest } = entry;
+            const note = { ...provenance(toldFor.get(entry)!, entry.frontmatter), ...rest };
             if (note.body.length <= room) {
               room -= note.body.length;
               return note;
@@ -394,11 +418,22 @@ export function registerReadTools(
           text: input.text,
           result,
         });
-        // A shared note is the one whose words anyone with access to the folder
-        // may have chosen. gather_context hands bodies over unasked, so the
-        // warning goes first, before any of them.
-        const fromOthers = [...result.notes, ...result.leftOut].some((n) => n.ownerId);
-        return JSON_TEXT(fromOthers ? { notice: UNTRUSTED_NOTICE, ...result } : result);
+        // Each note says whose words it is before its excerpt. The history
+        // keeps the crawl as it ran; who wrote what is read when it is shown.
+        const told = await provenanceOf(
+          result.notes.map((n) => ({ ownerId: n.ownerId ?? userId, path: n.path })),
+        );
+        const placed = result.notes.map((n, i) => ({ ...told[i], ...n }));
+        // A note someone else wrote is one whose words they may have chosen.
+        // gather_context hands bodies over unasked, so the warning goes first,
+        // before any of them.
+        const fromOthers =
+          told.some((t) => t.source === 'shared') || result.leftOut.some((n) => n.ownerId);
+        return JSON_TEXT({
+          ...(fromOthers ? { notice: UNTRUSTED_NOTICE } : {}),
+          ...result,
+          notes: placed,
+        });
       } catch (err) {
         return toMcpError(err);
       }

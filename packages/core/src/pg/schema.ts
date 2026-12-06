@@ -83,6 +83,16 @@ export const notes = pgTable(
      */
     ownerId: text('owner_id').references(() => users.id),
     /**
+     * Ids of everyone who has written the note's content, in the order they
+     * first did: in a folder shared for writing, not only its owner. Empty for
+     * a note written before this was recorded — who wrote it is not known.
+     * A link rewritten by a move is nobody's writing and adds nobody.
+     */
+    authors: text('authors')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    /**
      * Maintained by Postgres from `title` and `body`. Never selected by name —
      * it is large, and pulling it over HTTP on every read would double the
      * payload for something only the index uses.
@@ -566,6 +576,11 @@ export const trashNotes = pgTable(
     markdown: text('markdown').notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+    /** The note's `authors`, put back with it on a restore. */
+    authors: text('authors')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
   },
   (t) => ({
     pk: primaryKey({ name: 'trash_notes_pkey', columns: [t.entryId, t.path] }),
