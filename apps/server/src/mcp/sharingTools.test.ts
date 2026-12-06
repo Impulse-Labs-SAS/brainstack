@@ -1386,6 +1386,8 @@ describe('notes someone else wrote in a folder the user shared for writing', () 
     });
     // Still the owner's note: no owner to pass on a write.
     expect(theirs.value).not.toHaveProperty('ownerId');
+    // And it carries the same warning as any note someone else wrote.
+    expect(theirs.value).toMatchObject({ notice: UNTRUSTED_NOTICE });
 
     const mine = await call(owner, 'get_note', { path: 'Ledger/mine.md' });
     expect(mine.value).toMatchObject({ source: 'own' });
@@ -1410,6 +1412,7 @@ describe('notes someone else wrote in a folder the user shared for writing', () 
       writtenBy: [{ id: FRODO.id }],
     });
     expect(byPath.get('Ledger/mine.md')).toMatchObject({ source: 'own' });
+    expect(gathered.value).toMatchObject({ notice: UNTRUSTED_NOTICE });
 
     const found = (await call(owner, 'search_brain', { query: 'ledger' })) as {
       value: Array<Record<string, unknown>>;
