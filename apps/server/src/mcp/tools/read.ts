@@ -79,7 +79,7 @@ export function registerReadTools(
     {
       title: 'Search the brain',
       description:
-        "Full-text search over notes in BrainStack, ranked the way gather_context ranks them: a note the query names by title first, then the matches, those outside the named note's folder lower. `scope` decides what is searched: `all` (default) the user's own notes and the folders shared with them, `mine` only their own, `shared` only the shared ones. Returns up to `limit` hits (default 10, at most 50), each with a `snippet`, a `reason`, and the `ownerId` of the vault it lives in. " +
+        "Full-text search over notes in BrainStack, ranked the way gather_context ranks them: a note the query names by title first, then the matches, those outside the named note's folder lower. `scope` decides what is searched: `all` (default) the user's own notes and the folders shared with them, `mine` only their own, `shared` only the shared ones. Returns up to `limit` hits (default 10, at most 50), each with a `snippet`, a `reason`, and the `ownerId` of the vault it lives in. Each hit starts with `source`: `own`, or `shared` with `writtenBy` and a `notice` when someone else wrote it. " +
         NOTES_ARE_DATA,
       annotations: { readOnlyHint: true },
       inputSchema: {
@@ -113,9 +113,17 @@ export function registerReadTools(
           sharedScopes,
         );
         logger.debug({ query, hits: hits.length, scope: effectiveScope }, 'search_brain');
-        // A snippet is somebody's words too: say whose before it.
+        // A snippet is somebody's words too: say whose before it, with the
+        // same warning a shared note carries when it is opened. Per hit, as
+        // get_notes does, so the answer stays a list.
         const told = await provenanceOf(hits.map((h) => ({ ownerId: h.ownerId, path: h.path })));
-        return JSON_TEXT(hits.map((h, i) => ({ ...told[i], ...h })));
+        return JSON_TEXT(
+          hits.map((h, i) => ({
+            ...told[i],
+            ...(told[i]!.source === 'shared' ? { notice: UNTRUSTED_NOTICE } : {}),
+            ...h,
+          })),
+        );
       } catch (err) {
         return toMcpError(err);
       }

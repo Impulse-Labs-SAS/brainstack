@@ -1420,6 +1420,10 @@ describe('notes someone else wrote in a folder the user shared for writing', () 
     const hit = found.value.find((h) => h.path === 'Ledger/theirs.md')!;
     expect(Object.keys(hit)[0]).toBe('source');
     expect(hit).toMatchObject({ source: 'shared', ownerId: OWNER.id });
+    expect(hit).toMatchObject({ notice: UNTRUSTED_NOTICE });
+    const mine = found.value.find((h) => h.path === 'Ledger/mine.md')!;
+    expect(mine).toMatchObject({ source: 'own' });
+    expect(mine).not.toHaveProperty('notice');
   });
 
   it('stay marked after the owner edits them: the other words may still be there', async () => {
