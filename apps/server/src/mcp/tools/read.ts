@@ -79,7 +79,7 @@ export function registerReadTools(
     {
       title: 'Search the brain',
       description:
-        "Full-text search over notes in BrainStack, ranked the way gather_context ranks them: a note the query names by title first, then the matches, those outside the named note's folder lower. `scope` decides what is searched: `all` (default) the user's own notes and the folders shared with them, `mine` only their own, `shared` only the shared ones. Returns up to `limit` hits (default 10, at most 50), each with a `snippet`, a `reason`, and the `ownerId` of the vault it lives in. Each hit starts with `source`: `own`, or `shared` with `writtenBy` and a `notice` when someone else wrote it. " +
+        "Full-text search over notes in BrainStack, ranked the way gather_context ranks them: a note the query names by title first, then the matches, those outside the named note's folder lower. `scope` decides what is searched: `all` (default) the user's own notes and the folders shared with them, `mine` only their own, `shared` only the shared ones. Returns up to `limit` hits (default 10, at most 50), each with a `snippet`, a `reason`, the `ownerId` of the vault it lives in and, for a note imported from a document, `importedFrom`. Each hit starts with `source`: `own`, or `shared` with `writtenBy` when someone else wrote it; either that or `importedFrom` brings a `notice`. " +
         NOTES_ARE_DATA,
       annotations: { readOnlyHint: true },
       inputSchema: {
@@ -120,7 +120,7 @@ export function registerReadTools(
         return JSON_TEXT(
           hits.map((h, i) => ({
             ...told[i],
-            ...(told[i]!.source === 'shared' ? { notice: UNTRUSTED_NOTICE } : {}),
+            ...(told[i]!.source === 'shared' || h.importedFrom ? { notice: UNTRUSTED_NOTICE } : {}),
             ...h,
           })),
         );
@@ -394,7 +394,7 @@ export function registerReadTools(
     {
       title: 'Gather context for a question or a prompt',
       description:
-        "Start here for any question or task about the user's notes: one call instead of search_brain, list_notes and get_note one by one. Pass the user's message as `text` (and, if you like, the vague phrases in it as `terms`). Returns `notes`, ranked: the notes the text names by title, alias or [[link]]; the best full-text hits for the question itself and for each term; and the notes those link to or from (`depth` hops, default 1) — decisions weigh extra. Each note comes with `reason`, `isDecision`, its `checksum` and its body in `excerpt`, whole when it fits `maxChars`; a `truncated` one also lists its `sections` (every heading of the whole note), and one marked `tooLong` is past the size an assistant may write — propose splitting it into linked notes before adding to it, never condensing it. That is enough to change a note with edit_note or apply_changes without opening it — pass the `checksum` as `expectedChecksum`. Open a note with get_note (several with get_notes) only when `truncated` is true and you need the rest. `leftOut` names the strongest notes that did not fit (path, title, reason, no body): open one with get_note if the answer needs it. Returns `unresolved`: terms that matched nothing, and titles several notes share (with `candidates`) — never guess those, ask the user. Reads the user's own vault and the folders other people shared with them: a note in a shared folder comes with its `ownerId` — pass it to get_note with the same `path`. Writes no note; the call is kept in the user's own crawl history, which they can replay in the web app. When any note comes from a shared folder the answer starts with a `notice`. " +
+        "Start here for any question or task about the user's notes: one call instead of search_brain, list_notes and get_note one by one. Pass the user's message as `text` (and, if you like, the vague phrases in it as `terms`). Returns `notes`, ranked: the notes the text names by title, alias or [[link]]; the best full-text hits for the question itself and for each term; and the notes those link to or from (`depth` hops, default 1) — decisions weigh extra. Each note comes with `reason`, `isDecision`, its `checksum` and its body in `excerpt`, whole when it fits `maxChars`; a `truncated` one also lists its `sections` (every heading of the whole note), and one marked `tooLong` is past the size an assistant may write — propose splitting it into linked notes before adding to it, never condensing it. That is enough to change a note with edit_note or apply_changes without opening it — pass the `checksum` as `expectedChecksum`. Open a note with get_note (several with get_notes) only when `truncated` is true and you need the rest. `leftOut` names the strongest notes that did not fit (path, title, reason, no body): open one with get_note if the answer needs it. Returns `unresolved`: terms that matched nothing, and titles several notes share (with `candidates`) — never guess those, ask the user. Reads the user's own vault and the folders other people shared with them: a note in a shared folder comes with its `ownerId` — pass it to get_note with the same `path`. Writes no note; the call is kept in the user's own crawl history, which they can replay in the web app. A note imported from a document comes with `importedFrom`; when any note comes from a shared folder or a document the answer starts with a `notice`. " +
         NOTES_ARE_DATA,
       annotations: { readOnlyHint: true },
       inputSchema: {
@@ -424,11 +424,14 @@ export function registerReadTools(
           result.notes.map((n) => ({ ownerId: n.ownerId ?? userId, path: n.path })),
         );
         const placed = result.notes.map((n, i) => ({ ...told[i], ...n }));
-        // A note someone else wrote is one whose words they may have chosen.
+        // A note someone else wrote, or imported from a document, holds words
+        // the user did not choose.
         // gather_context hands bodies over unasked, so the warning goes first,
         // before any of them.
         const fromOthers =
-          told.some((t) => t.source === 'shared') || result.leftOut.some((n) => n.ownerId);
+          told.some((t) => t.source === 'shared') ||
+          result.notes.some((n) => n.importedFrom) ||
+          result.leftOut.some((n) => n.ownerId);
         return JSON_TEXT({
           ...(fromOthers ? { notice: UNTRUSTED_NOTICE } : {}),
           ...result,

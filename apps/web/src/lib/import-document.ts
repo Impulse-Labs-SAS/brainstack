@@ -96,12 +96,15 @@ async function readPdf(data: ArrayBuffer): Promise<ReadDocument> {
       const page = await doc.getPage(i);
       const content = await page.getTextContent();
       const runs: PdfRun[] = [];
+      const view = page.view as [number, number, number, number];
       for (const item of content.items) {
         if (!('str' in item)) continue;
-        const [a, b, , , , f] = item.transform as number[];
+        const [a, b, , , e, f] = item.transform as number[];
+        const size = Math.hypot(a ?? 0, b ?? 0) || item.height;
+        if (!seenOnPage({ x: e ?? 0, y: f ?? 0, width: item.width, size }, view)) continue;
         runs.push({
           text: item.str,
-          size: Math.hypot(a ?? 0, b ?? 0) || item.height,
+          size,
           y: f ?? 0,
           eol: item.hasEOL,
         });
@@ -113,6 +116,31 @@ async function readPdf(data: ArrayBuffer): Promise<ReadDocument> {
   } finally {
     await doc.destroy();
   }
+}
+
+/** Below this font size, in points, nobody reads a text run: it is there for a machine. */
+export const MIN_SEEN_SIZE = 1;
+
+/**
+ * Whether a person looking at the page could see a text run: one placed
+ * outside the page, or set microscopically small, is read by whatever
+ * extracts the text and by no one else — the usual way to slip instructions
+ * to an assistant into a document. Those runs are left out of the import.
+ *
+ * White or covered text cannot be told apart this way (that needs the page
+ * drawn), and invisible text is not left out either: a scanned PDF that went
+ * through OCR carries its whole text that way. What gets past this is caught
+ * by the read side, which marks every imported note as such.
+ */
+export function seenOnPage(
+  run: { x: number; y: number; width: number; size: number },
+  view: readonly [number, number, number, number],
+): boolean {
+  const [left, bottom, right, top] = view;
+  if (run.size < MIN_SEEN_SIZE) return false;
+  if (run.x >= right || run.x + Math.max(run.width, 0) < left) return false;
+  // `y` is the baseline: a run sitting just below the bottom edge still shows its top.
+  return run.y < top && run.y + run.size > bottom;
 }
 
 interface Line {
